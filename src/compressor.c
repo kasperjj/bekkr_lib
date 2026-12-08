@@ -56,10 +56,14 @@ bk_status bk_compressor_init(bk_compressor *c, float sample_rate) {
     c->sample_rate = sample_rate;
     for (int i = 0; i < BK_COMPRESSOR_NUM_PARAMS; i++) c->params[i] = k_params[i].def;
     update_derived(c, -1);
+    bk_gr_meter_init(&c->gr_meter, sample_rate);
     return BK_OK;
 }
 
-void bk_compressor_reset(bk_compressor *c) { c->env = 0.0; }
+void bk_compressor_reset(bk_compressor *c) {
+    bk_gr_meter_clear(&c->gr_meter);
+    c->env = 0.0;
+}
 
 void bk_compressor_set_param(bk_compressor *c, int param, float value) {
     if (param < 0 || param >= BK_COMPRESSOR_NUM_PARAMS) return;
@@ -85,6 +89,7 @@ float bk_compressor_tick(bk_compressor *c, float input) {
                                      KNEE_DB);
 
     double gain = pow(10.0, (c->makeup_db - gr_db) / 20.0);
+    bk_gr_meter_tick_db(&c->gr_meter, (float)gr_db);
     return (float)((double)input * gain);
 }
 
@@ -108,6 +113,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_compressor_process((bk_compressor *)u, in[0], out[0], n);
 }
 
+static void *g_meter(void *u, int index, bk_meter_kind *kind) {
+    if (index != 0) return NULL;
+    *kind = BK_METER_GAIN_REDUCTION;
+    return &((bk_compressor *)u)->gr_meter;
+}
+
 const bk_unit_class bk_compressor_class = {
     .id = "compressor",
     .name = "Compressor",
@@ -128,4 +139,5 @@ const bk_unit_class bk_compressor_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .meter = g_meter,
 };

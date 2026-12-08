@@ -60,10 +60,12 @@ bk_status bk_multiband_compressor_init(bk_multiband_compressor *c, float sample_
     dsp_lr4_make(c->xo[1], F_LO, sample_rate);
     for (int i = 0; i < BK_MULTIBAND_COMPRESSOR_NUM_PARAMS; i++) c->params[i] = k_params[i].def;
     update_derived(c);
+    bk_gr_meter_init(&c->gr_meter, sample_rate);
     return BK_OK;
 }
 
 void bk_multiband_compressor_reset(bk_multiband_compressor *c) {
+    bk_gr_meter_clear(&c->gr_meter);
     memset(c->xo_state, 0, sizeof(c->xo_state));
     memset(c->env, 0, sizeof(c->env));
     memset(c->gr_db, 0, sizeof(c->gr_db));
@@ -113,6 +115,11 @@ void bk_multiband_compressor_tick(bk_multiband_compressor *c, float *l, float *r
         band_r[b] *= gain;
     }
 
+    {
+        double deepest = c->gr_db[0];
+        for (int b = 1; b < 3; b++) if (c->gr_db[b] > deepest) deepest = c->gr_db[b];
+        bk_gr_meter_tick_db(&c->gr_meter, (float)deepest);
+    }
     *l = (float)(band_l[0] + band_l[1] + band_l[2]);
     *r = (float)(band_r[0] + band_r[1] + band_r[2]);
 }
@@ -147,6 +154,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
                                     out[1], n);
 }
 
+static void *g_meter(void *u, int index, bk_meter_kind *kind) {
+    if (index != 0) return NULL;
+    *kind = BK_METER_GAIN_REDUCTION;
+    return &((bk_multiband_compressor *)u)->gr_meter;
+}
+
 const bk_unit_class bk_multiband_compressor_class = {
     .id = "multiband_compressor",
     .name = "Multiband Compressor",
@@ -169,4 +182,5 @@ const bk_unit_class bk_multiband_compressor_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .meter = g_meter,
 };

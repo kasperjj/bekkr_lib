@@ -102,6 +102,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     }
 }
 
+static void *g_meter(void *u, int index, bk_meter_kind *kind) {
+    if (index != 0) return NULL;
+    *kind = BK_METER_LEVEL;
+    return &((bk_level_meter_unit *)u)->meter;
+}
+
 const bk_unit_class bk_level_meter_class = {
     .id = "level_meter",
     .name = "Level Meter",
@@ -123,4 +129,5 @@ const bk_unit_class bk_level_meter_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .meter = g_meter,
 };

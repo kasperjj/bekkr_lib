@@ -201,6 +201,13 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_channel_process((bk_channel *)u, in[0], in[1], out[0], out[1], out[2], out[3], n);
 }
 
+/* Meter 0 is post-fader, 1 pre-fader. */
+static void *g_meter(void *u, int index, bk_meter_kind *kind) {
+    if (index < 0 || index > 1) return NULL;
+    *kind = BK_METER_LEVEL;
+    return bk_channel_level_meter((bk_channel *)u, index);
+}
+
 const bk_unit_class bk_channel_class = {
     .id = "channel",
     .name = "Channel Strip",
@@ -223,4 +230,5 @@ const bk_unit_class bk_channel_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .meter = g_meter,
 };

@@ -30,6 +30,7 @@
 #define BEKKR_DUCKER_H
 
 #include "bekkr/core.h"
+#include "bekkr/meter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -72,6 +73,7 @@ typedef struct bk_ducker {
     int    shape;
     /* runtime state */
     double beat;
+    bk_gr_meter gr_meter;      /* gain reduction, see the class meter hook */
 } bk_ducker;
 
 bk_status bk_ducker_init(bk_ducker *d, float sample_rate);

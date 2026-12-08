@@ -369,6 +369,38 @@ static void check_seed(const bk_unit_class *cls, void *u, float sr) {
     io_free(&b);
 }
 
+/* The meter hook: kinds valid, every meter readable, NULL past the end. */
+static void check_meters(const bk_unit_class *cls, void *u) {
+    if (!cls->meter) return;
+    int n = 0;
+    for (; n < 16; n++) {
+        bk_meter_kind kind = (bk_meter_kind)-1;
+        void *m = cls->meter(u, n, &kind);
+        if (!m) break;
+        bk_meter_stamp st;
+        if (kind == BK_METER_LEVEL) {
+            bk_level_reading r;
+            bk_stereo_reading s;
+            bk_level_meter_read((const bk_level_meter *)m, &st, &r);
+            bk_level_meter_read_stereo((const bk_level_meter *)m, &st, &s);
+            CHECK(r.peak[0] >= BK_METER_FLOOR_DB && isfinite(r.rms[1]) && s.correlation >= -1.0f &&
+                  s.correlation <= 1.0f, "%s: level meter %d", cls->id, n);
+        } else if (kind == BK_METER_LOUDNESS) {
+            bk_loudness_reading r;
+            bk_loudness_meter_read((const bk_loudness_meter *)m, &st, &r);
+            CHECK(r.momentary >= BK_METER_FLOOR_DB && isfinite(r.integrated), "%s: loudness meter %d", cls->id, n);
+        } else if (kind == BK_METER_GAIN_REDUCTION) {
+            bk_dynamics_reading r;
+            bk_gr_meter_read((const bk_gr_meter *)m, &st, &r);
+            CHECK(r.gain_reduction <= 0.0f && r.max_gain_reduction <= r.gain_reduction + 1e-6f &&
+                  isfinite(r.max_gain_reduction), "%s: gain reduction meter %d", cls->id, n);
+        } else {
+            CHECK(0, "%s: meter %d has an unknown kind", cls->id, n);
+        }
+    }
+    CHECK(n < 16, "%s: meter hook never ends", cls->id);
+}
+
 void bk_test_unit_class(const bk_unit_class *cls) {
     check_metadata(cls);
     check_ports(cls);
@@ -385,6 +417,7 @@ void bk_test_unit_class(const bk_unit_class *cls) {
         check_note_contract(cls, u, sr);
         check_seed(cls, u, sr);
         if (r == 1) check_active(cls, u, sr);
+        check_meters(cls, u);
         check_memory_errors(cls, sr);
         bk_unit_free(u);
     }

@@ -56,10 +56,12 @@ bk_status bk_glue_compressor_init(bk_glue_compressor *g, float sample_rate) {
     g->sc_alpha = exp(-BK_TWO_PI * SC_HP_HZ / sample_rate);
     for (int i = 0; i < BK_GLUE_COMPRESSOR_NUM_PARAMS; i++) g->params[i] = k_params[i].def;
     update_derived(g, -1);
+    bk_gr_meter_init(&g->gr_meter, sample_rate);
     return BK_OK;
 }
 
 void bk_glue_compressor_reset(bk_glue_compressor *g) {
+    bk_gr_meter_clear(&g->gr_meter);
     g->env = 0.0;
     g->sc_hp_l = g->sc_hp_r = g->sc_x_l = g->sc_x_r = 0.0;
     g->gr_db = 0.0;
@@ -105,6 +107,7 @@ void bk_glue_compressor_tick(bk_glue_compressor *g, float *l, float *r) {
                                      (double)g->params[BK_GLUE_COMPRESSOR_THRESHOLD],
                                      (double)g->params[BK_GLUE_COMPRESSOR_RATIO], KNEE_DB);
     g->gr_db = gr_db;
+    bk_gr_meter_tick_db(&g->gr_meter, (float)gr_db);
     double gain = pow(10.0, -gr_db / 20.0);
     double wet_l = dry_l * gain;
     double wet_r = dry_r * gain;
@@ -153,6 +156,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_glue_compressor_process((bk_glue_compressor *)u, in[0], in[1], out[0], out[1], n);
 }
 
+static void *g_meter(void *u, int index, bk_meter_kind *kind) {
+    if (index != 0) return NULL;
+    *kind = BK_METER_GAIN_REDUCTION;
+    return &((bk_glue_compressor *)u)->gr_meter;
+}
+
 const bk_unit_class bk_glue_compressor_class = {
     .id = "glue_compressor",
     .name = "Glue Compressor",
@@ -173,4 +182,5 @@ const bk_unit_class bk_glue_compressor_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .meter = g_meter,
 };

@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "dsp_filter.h"
+#include "dsp_kweight.h"
 #include "bekkr/maximizer.h"
 
 #define LOOKAHEAD_REF 256
@@ -40,30 +41,9 @@ static const bk_param_info k_params[BK_MAXIMIZER_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LOG, 0.01f, 0.5f, 0.255f, 0, NULL },
 };
 
-/* BS.1770 K-weighting at `sr`: a +4 dB high shelf around 1.68 kHz and a
- * ~38 Hz second-order highpass (the standard's analogue prototypes,
- * bilinear-transformed). */
+/* BS.1770 K-weighting at `sr` (dsp_kweight.h). */
 static void kweight_coeffs(bk_maximizer *m, double sr) {
-    double f0 = 1681.974450955533, g = 3.999843853973347, q = 0.7071752369554196;
-    double k = tan(BK_PI * f0 / sr);
-    double vh = pow(10.0, g / 20.0);
-    double vb = pow(vh, 0.4996667741545416);
-    double a0 = 1.0 + k / q + k * k;
-    m->kw_pre_c[DSP_BQ_B0] = (vh + vb * k / q + k * k) / a0;
-    m->kw_pre_c[DSP_BQ_B1] = 2.0 * (k * k - vh) / a0;
-    m->kw_pre_c[DSP_BQ_B2] = (vh - vb * k / q + k * k) / a0;
-    m->kw_pre_c[DSP_BQ_A1] = 2.0 * (k * k - 1.0) / a0;
-    m->kw_pre_c[DSP_BQ_A2] = (1.0 - k / q + k * k) / a0;
-
-    f0 = 38.13547087602444;
-    q = 0.5003270373238773;
-    k = tan(BK_PI * f0 / sr);
-    a0 = 1.0 + k / q + k * k;
-    m->kw_rlb_c[DSP_BQ_B0] = 1.0;   /* unnormalized numerator, as in the standard */
-    m->kw_rlb_c[DSP_BQ_B1] = -2.0;
-    m->kw_rlb_c[DSP_BQ_B2] = 1.0;
-    m->kw_rlb_c[DSP_BQ_A1] = 2.0 * (k * k - 1.0) / a0;
-    m->kw_rlb_c[DSP_BQ_A2] = (1.0 - k / q + k * k) / a0;
+    dsp_kweight_coeffs(sr, m->kw_pre_c, m->kw_rlb_c);
 }
 
 size_t bk_maximizer_memory_size(float sample_rate) {
@@ -103,10 +83,12 @@ bk_status bk_maximizer_init(bk_maximizer *m, float sample_rate, void *memory,
     for (int i = 0; i < BK_MAXIMIZER_NUM_PARAMS; i++) m->params[i] = k_params[i].def;
     update_derived(m, -1);
     bk_maximizer_reset(m);
+    bk_gr_meter_init(&m->gr_meter, sample_rate);
     return BK_OK;
 }
 
 void bk_maximizer_reset(bk_maximizer *m) {
+    bk_gr_meter_clear(&m->gr_meter);
     for (int i = 0; i < m->lookahead; i++) {
         m->buf_l[i] = 0.0f;
         m->buf_r[i] = 0.0f;
@@ -195,6 +177,7 @@ void bk_maximizer_tick(bk_maximizer *m, float *l, float *r) {
         if (cg > 1.0) cg = 1.0;
     }
     m->current_gain = cg;
+    bk_gr_meter_tick_gain(&m->gr_meter, (float)cg);
 
     out_l *= cg;
     out_r *= cg;
@@ -235,6 +218,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_maximizer_process((bk_maximizer *)u, in[0], in[1], out[0], out[1], n);
 }
 
+static void *g_meter(void *u, int index, bk_meter_kind *kind) {
+    if (index != 0) return NULL;
+    *kind = BK_METER_GAIN_REDUCTION;
+    return &((bk_maximizer *)u)->gr_meter;
+}
+
 const bk_unit_class bk_maximizer_class = {
     .id = "maximizer",
     .name = "Maximizer",
@@ -255,4 +244,5 @@ const bk_unit_class bk_maximizer_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .meter = g_meter,
 };

@@ -65,10 +65,12 @@ bk_status bk_dynamic_eq_init(bk_dynamic_eq *e, float sample_rate) {
     e->sample_rate = sample_rate;
     for (int i = 0; i < BK_DYNAMIC_EQ_NUM_PARAMS; i++) e->params[i] = k_params[i].def;
     update_derived(e, -1);
+    bk_gr_meter_init(&e->gr_meter, sample_rate);
     return BK_OK;
 }
 
 void bk_dynamic_eq_reset(bk_dynamic_eq *e) {
+    bk_gr_meter_clear(&e->gr_meter);
     memset(e->bp_state, 0, sizeof(e->bp_state));
     memset(e->pk_state, 0, sizeof(e->pk_state));
     e->env = 0.0;
@@ -108,6 +110,7 @@ void bk_dynamic_eq_tick(bk_dynamic_eq *e, float *l, float *r) {
                                      (double)e->params[BK_DYNAMIC_EQ_THRESHOLD],
                                      (double)e->params[BK_DYNAMIC_EQ_RATIO], KNEE_DB);
     e->gr_db = gr_db;
+    bk_gr_meter_tick_db(&e->gr_meter, (float)gr_db);
 
     /* Peaking EQ with gain -gr_db, recomputed per sample so the cut
      * follows the detector without zipper noise. */
@@ -144,6 +147,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_dynamic_eq_process((bk_dynamic_eq *)u, in[0], in[1], out[0], out[1], n);
 }
 
+static void *g_meter(void *u, int index, bk_meter_kind *kind) {
+    if (index != 0) return NULL;
+    *kind = BK_METER_GAIN_REDUCTION;
+    return &((bk_dynamic_eq *)u)->gr_meter;
+}
+
 const bk_unit_class bk_dynamic_eq_class = {
     .id = "dynamic_eq",
     .name = "Dynamic EQ",
@@ -166,4 +175,5 @@ const bk_unit_class bk_dynamic_eq_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .meter = g_meter,
 };

@@ -35,6 +35,7 @@
 #define BEKKR_DYNAMIC_EQ_H
 
 #include "bekkr/core.h"
+#include "bekkr/meter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,6 +62,7 @@ typedef struct bk_dynamic_eq {
     double pk_state[2][2];
     double env;
     double gr_db;
+    bk_gr_meter gr_meter;      /* gain reduction, see the class meter hook */
 } bk_dynamic_eq;
 
 bk_status bk_dynamic_eq_init(bk_dynamic_eq *e, float sample_rate);

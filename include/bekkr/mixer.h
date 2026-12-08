@@ -143,11 +143,21 @@ int bk_mixer_send_param_index(const bk_unit_class *cls, int from, int bus);
 const bk_unit_class *bk_mixer_source_class(const bk_unit_class *cls, int strip);
 void *bk_mixer_source(const bk_unit_class *cls, void *mixer, int strip);
 
+/* The class and live instance of an insert (handle from
+ * bk_mixer_insert), e.g. a loudness meter or a compressor to read. A
+ * mono insert on a stereo path is a pair: side 0 is left, 1 right;
+ * otherwise only side 0 exists. NULL if there is no such insert. */
+const bk_unit_class *bk_mixer_insert_class(const bk_unit_class *cls, int insert);
+void *bk_mixer_insert_unit(const bk_unit_class *cls, void *mixer, int insert, int side);
+
 /* Level of a strip, post-fader (pre = 0) or pre-fader (1), from any
  * thread (see bekkr/meter.h). Pre-fader readings stay at the floor while
  * the "meter.mode" param is post-only. */
 bk_status bk_mixer_meter_level(const bk_unit_class *cls, void *mixer, int strip, int pre,
                                bk_meter_stamp *stamp, bk_level_reading *out);
+/* Stereo correlation and balance of a strip, from any thread. */
+bk_status bk_mixer_meter_stereo(const bk_unit_class *cls, void *mixer, int strip, int pre,
+                                bk_meter_stamp *stamp, bk_stereo_reading *out);
 /* Clears a strip's (or with strip -1 every strip's) latched maxima and
  * clip counts at the next block, from any thread. */
 void bk_mixer_meter_reset(const bk_unit_class *cls, void *mixer, int strip);

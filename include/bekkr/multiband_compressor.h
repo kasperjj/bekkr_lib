@@ -33,6 +33,7 @@
 #define BEKKR_MULTIBAND_COMPRESSOR_H
 
 #include "bekkr/core.h"
+#include "bekkr/meter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,6 +65,7 @@ typedef struct bk_multiband_compressor {
     double xo_state[2][2][4][2];
     double env[3];
     double gr_db[3];
+    bk_gr_meter gr_meter;      /* gain reduction, see the class meter hook */
 } bk_multiband_compressor;
 
 bk_status bk_multiband_compressor_init(bk_multiband_compressor *c, float sample_rate);

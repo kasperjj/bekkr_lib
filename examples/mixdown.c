@@ -56,7 +56,7 @@ static void put_sample(FILE *f, float x) {
 
 /* ── The mix ──────────────────────────────────────────────────────── */
 
-typedef struct { int kick, snare, hat, keys, bass, drums, verb, echo; } strips;
+typedef struct { int kick, snare, hat, keys, bass, drums, verb, echo, glue, lufs; } strips;
 
 static const bk_unit_class *build_mix(const bk_unit_class *pad, const bk_unit_class *bass, strips *s) {
     bk_mixer_builder *m = bk_mixer_builder_new("mixdown", "Mixdown");
@@ -107,12 +107,14 @@ static const bk_unit_class *build_mix(const bk_unit_class *pad, const bk_unit_cl
     bk_mixer_send(m, s->echo, s->verb, -8.0f, 0);   /* echoes into the plate */
 
     /* master: glue, then the limiter last */
-    int glue = bk_mixer_insert(m, BK_MIXER_MASTER, &bk_glue_compressor_class, "glue");
+    int glue = s->glue = bk_mixer_insert(m, BK_MIXER_MASTER, &bk_glue_compressor_class, "glue");
     bk_mixer_insert_set(m, glue, BK_GLUE_COMPRESSOR_THRESHOLD, -14.0f);
     bk_mixer_insert_set(m, glue, BK_GLUE_COMPRESSOR_RATIO, 2.0f);
     int lim = bk_mixer_insert(m, BK_MIXER_MASTER, &bk_maximizer_class, "limiter");
     bk_mixer_insert_set(m, lim, BK_MAXIMIZER_DRIVE, 3.0f);
     bk_mixer_insert_set(m, lim, BK_MAXIMIZER_CEILING, -1.0f);
+    /* and a loudness meter after everything, to see what a delivery check would */
+    s->lufs = bk_mixer_insert(m, BK_MIXER_MASTER, &bk_loudness_meter_class, "lufs");
 
     const bk_unit_class *c = bk_mixer_build(m);
     if (!c) { fprintf(stderr, "mixer: %s\n", bk_mixer_error(m)); bk_mixer_builder_free(m); }
@@ -209,6 +211,29 @@ int main(int argc, char **argv) {
         pos += n;
     }
     fclose(f);
+
+    /* the meters, as a host's UI thread would read them */
+    static const char *const names[] = { "master", "drums", "verb", "echo", "kick", "snare", "hat", "keys", "bass" };
+    printf("%-7s %9s %9s %9s %6s\n", "strip", "max peak", "pre max", "rms", "corr");
+    for (int k = 0; k < 9; k++) {
+        bk_level_reading post, pre;
+        bk_stereo_reading st;
+        bk_mixer_meter_level(mix, u, k, 0, NULL, &post);
+        bk_mixer_meter_level(mix, u, k, 1, NULL, &pre);
+        bk_mixer_meter_stereo(mix, u, k, 0, NULL, &st);
+        printf("%-7s %+8.1f  %+8.1f  %+8.1f  %+5.2f\n", names[k],
+               fmaxf(post.max_peak[0], post.max_peak[1]), fmaxf(pre.max_peak[0], pre.max_peak[1]),
+               fmaxf(post.rms[0], post.rms[1]), st.correlation);
+    }
+    bk_meter_kind kind;
+    const bk_unit_class *gc = bk_mixer_insert_class(mix, s.glue);
+    bk_dynamics_reading gr;
+    bk_gr_meter_read((const bk_gr_meter *)gc->meter(bk_mixer_insert_unit(mix, u, s.glue, 0), 0, &kind), NULL, &gr);
+    bk_loudness_reading lr;
+    bk_loudness_meter_read(&((bk_loudness_meter_unit *)bk_mixer_insert_unit(mix, u, s.lufs, 0))->meter, NULL, &lr);
+    printf("glue: deepest gain reduction %.1f dB\n", gr.max_gain_reduction);
+    printf("loudness: integrated %.1f LUFS, range %.1f LU, max short-term %.1f LUFS, true peak %.1f dBTP\n",
+           lr.integrated, lr.range, lr.max_short_term, fmaxf(lr.true_peak[0], lr.true_peak[1]));
     bk_unit_free(u);
     bk_mixer_class_free(mix);
     bk_poly_class_free(bass);

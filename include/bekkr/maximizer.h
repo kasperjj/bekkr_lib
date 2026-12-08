@@ -44,6 +44,7 @@
 #define BEKKR_MAXIMIZER_H
 
 #include "bekkr/core.h"
+#include "bekkr/meter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -73,6 +74,7 @@ typedef struct bk_maximizer {
     double tp_x[2][3];
     double kw_pre[2][2], kw_rlb[2][2];  /* [channel] */
     double lufs_ms;
+    bk_gr_meter gr_meter;      /* gain reduction, see the class meter hook */
 } bk_maximizer;
 
 size_t bk_maximizer_memory_size(float sample_rate);

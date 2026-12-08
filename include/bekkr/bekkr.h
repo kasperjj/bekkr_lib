@@ -53,6 +53,7 @@
 #include "bekkr/level_meter.h"
 #include "bekkr/lfo.h"
 #include "bekkr/lorenz.h"
+#include "bekkr/loudness_meter.h"
 #include "bekkr/lowpass_gate.h"
 #include "bekkr/maximizer.h"
 #include "bekkr/meter.h"

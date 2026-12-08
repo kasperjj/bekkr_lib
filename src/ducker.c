@@ -50,10 +50,14 @@ bk_status bk_ducker_init(bk_ducker *d, float sample_rate) {
     d->sample_rate = sample_rate;
     for (int i = 0; i < BK_DUCKER_NUM_PARAMS; i++) d->params[i] = k_params[i].def;
     update_derived(d);
+    bk_gr_meter_init(&d->gr_meter, sample_rate);
     return BK_OK;
 }
 
-void bk_ducker_reset(bk_ducker *d) { d->beat = 0.0; }
+void bk_ducker_reset(bk_ducker *d) {
+    bk_gr_meter_clear(&d->gr_meter);
+    d->beat = 0.0;
+}
 
 void bk_ducker_set_param(bk_ducker *d, int param, float value) {
     if (param < 0 || param >= BK_DUCKER_NUM_PARAMS) return;
@@ -94,6 +98,7 @@ float bk_ducker_tick(bk_ducker *d, float input) {
 
     double gain = 1.0 - (double)d->params[BK_DUCKER_AMOUNT] * duck;
     if (gain < 0.0) gain = 0.0;
+    bk_gr_meter_tick_gain(&d->gr_meter, (float)gain);
     return (float)((double)input * gain);
 }
 
@@ -115,6 +120,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_ducker_process((bk_ducker *)u, in[0], out[0], n);
 }
 
+static void *g_meter(void *u, int index, bk_meter_kind *kind) {
+    if (index != 0) return NULL;
+    *kind = BK_METER_GAIN_REDUCTION;
+    return &((bk_ducker *)u)->gr_meter;
+}
+
 const bk_unit_class bk_ducker_class = {
     .id = "ducker",
     .name = "Ducker",
@@ -134,4 +145,5 @@ const bk_unit_class bk_ducker_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .meter = g_meter,
 };

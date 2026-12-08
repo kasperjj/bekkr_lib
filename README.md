@@ -201,10 +201,24 @@ Meters run on the audio thread and publish a snapshot every 2 ms that
 any thread can read without blocking it (`bekkr/meter.h`). Readings are
 in dB, ready to draw, with silence at a fixed floor of -120 dB, and the
 ballistics (needle fall, peak hold, RMS window, clip level) are params.
-A level reading has peak, peak hold, RMS, the highest peak since reset
-and a clip count, per side. Every mixer strip meters itself post- and
-pre-fader (`bk_mixer_meter_level`), and `level_meter` meters anything in
-a patch, also giving its level as control signals.
+
+- **Level** (`bk_level_reading`): peak needle, peak hold, RMS, the
+  highest peak since reset and a clip count, per side; plus stereo
+  correlation and balance (`bk_stereo_reading`). Every mixer strip
+  meters itself post- and pre-fader (`bk_mixer_meter_level`,
+  `bk_mixer_meter_stereo`); `level_meter` meters anything in a patch and
+  gives its level as control signals too.
+- **Loudness** (`bk_loudness_reading`): momentary, short-term and
+  integrated LUFS, loudness range and 4x-oversampled true peak, per
+  BS.1770-4 / EBU R 128, from `loudness_meter`.
+- **Gain reduction** (`bk_dynamics_reading`): current and deepest since
+  reset, from the compressors, glue, multiband, dynamic EQ, ducker and
+  limiter.
+
+Any unit's meters can be found through the class's `meter` hook, and a
+mixer's inserts through `bk_mixer_insert_unit`, so a host can meter a
+whole mix without knowing what is in it. `examples/mixdown.c` prints a
+full set of readings at the end.
 
 `bekkr/harmony.h` builds the chords: scales, chord qualities, diatonic
 chords, voicings and inversions, and voice leading.
@@ -218,7 +232,7 @@ note_on(new), and legato is note_on(new) then note_off(old).
 
 ## Units
 
-99 units. Each links to its entry in the generated parameter reference,
+100 units. Each links to its entry in the generated parameter reference,
 [docs/units.md](docs/units.md).
 
 | Category | Units |
@@ -238,7 +252,7 @@ note_on(new), and legato is note_on(new) then note_off(old).
 | looper | [`stutter`](docs/units.md#stutter), [`tape_loop`](docs/units.md#tape_loop)
 | stereo | [`multiband_imager`](docs/units.md#multiband_imager), [`pan`](docs/units.md#pan), [`spectral_drift`](docs/units.md#spectral_drift), [`stereo_spread`](docs/units.md#stereo_spread), [`stereo_width`](docs/units.md#stereo_width)
 | control | [`combine`](docs/units.md#combine), [`env_ad`](docs/units.md#env_ad), [`env_adsr`](docs/units.md#env_adsr), [`env_ahd`](docs/units.md#env_ahd), [`env_follower`](docs/units.md#env_follower), [`gusts`](docs/units.md#gusts), [`lfo`](docs/units.md#lfo), [`lorenz`](docs/units.md#lorenz), [`mod_delay`](docs/units.md#mod_delay), [`mod_invert`](docs/units.md#mod_invert), [`noise_walk`](docs/units.md#noise_walk), [`pitch_sequencer`](docs/units.md#pitch_sequencer), [`random_lfo`](docs/units.md#random_lfo), [`sample_hold`](docs/units.md#sample_hold), [`slew`](docs/units.md#slew), [`step_sequencer`](docs/units.md#step_sequencer), [`tides`](docs/units.md#tides)
-| utility | [`channel`](docs/units.md#channel), [`gain`](docs/units.md#gain), [`level_meter`](docs/units.md#level_meter), [`trim`](docs/units.md#trim)
+| utility | [`channel`](docs/units.md#channel), [`gain`](docs/units.md#gain), [`level_meter`](docs/units.md#level_meter), [`loudness_meter`](docs/units.md#loudness_meter), [`trim`](docs/units.md#trim)
 
 ## Building
 
@@ -273,6 +287,7 @@ in `docs/units.md` and its header.
 - K. Karplus and A. Strong, "Digital synthesis of plucked-string and drum timbres", *Computer Music Journal* 7(2), 1983. (`plucked_string`, `comb_resonator`)
 - P. Kellet, pink noise filter ("economy" version), music-dsp source code archive. (`noise`)
 - O. Niemitalo, "Polynomial interpolators for high-quality resampling of oversampled audio", 2001. (`sampler`)
+- EBU Tech 3341, "Loudness Metering: 'EBU Mode' metering to supplement EBU R 128 loudness normalization", and EBU Tech 3342, "Loudness Range", 2016. (`loudness_meter`)
 - E. N. Lorenz, "Deterministic nonperiodic flow", *J. Atmos. Sci.* 20(2), 1963. (`lorenz`)
 - S. H. Linkwitz, "Active Crossover Networks for Noncoincident Drivers", *J. Audio Eng. Soc.* 24(1), 1976. (multiband units)
 - R. Orban, "A rational technique for synthesizing pseudo-stereo from monophonic sources", *J. Audio Eng. Soc.* 18, 1970. (`stereo_spread`)

@@ -294,6 +294,7 @@ typedef struct {
     int *solo_mute;             /* per strip: patch param of its solo mute, or -1 */
     int *source_node;           /* per strip: patch node of its source, or -1 */
     int *channel_node;          /* per strip: patch node of its channel */
+    int *insert_node; int num_inserts;   /* per insert: two patch nodes (second -1 unless a pair) */
     int *control;               /* num_strips × BK_MIXER_NUM_CONTROLS mixer params */
     m_send *sends; int *send_param; int num_sends;
 } mixer_def;
@@ -399,7 +400,7 @@ static void free_def(mixer_def *d) {
     bk_patch_class_free(d->patch);
     for (int i = 0; i < d->num_strings; i++) free(d->strings[i]);
     free(d->strings); free(d->params); free(d->to_patch); free(d->solo_strip);
-    free(d->parent); free(d->kind); free(d->solo_mute); free(d->source_node); free(d->channel_node);
+    free(d->parent); free(d->kind); free(d->solo_mute); free(d->source_node); free(d->channel_node); free(d->insert_node);
     free(d->control); free(d->sends); free(d->send_param);
     free(d->id); free(d->name);
     free(d);
@@ -447,11 +448,35 @@ static bk_channel *strip_channel(const bk_unit_class *cls, void *mixer, int stri
     return (bk_channel *)bk_patch_node(d->patch, ((mixer_inst *)mixer)->patch, d->channel_node[strip]);
 }
 
+const bk_unit_class *bk_mixer_insert_class(const bk_unit_class *cls, int insert) {
+    if (!cls || cls->init != m_init) return NULL;
+    const mixer_def *d = mdef(cls);
+    if (insert < 0 || insert >= d->num_inserts) return NULL;
+    return bk_patch_node_class(d->patch, d->insert_node[2 * insert]);
+}
+
+void *bk_mixer_insert_unit(const bk_unit_class *cls, void *mixer, int insert, int side) {
+    if (!cls || cls->init != m_init || !mixer || side < 0 || side > 1) return NULL;
+    const mixer_def *d = mdef(cls);
+    if (insert < 0 || insert >= d->num_inserts) return NULL;
+    int node = d->insert_node[2 * insert + side];
+    if (node < 0) return NULL;
+    return bk_patch_node(d->patch, ((mixer_inst *)mixer)->patch, node);
+}
+
 bk_status bk_mixer_meter_level(const bk_unit_class *cls, void *mixer, int strip, int pre,
                                bk_meter_stamp *stamp, bk_level_reading *out) {
     bk_channel *c = strip_channel(cls, mixer, strip);
     if (!c) return BK_ERR_ARGUMENT;
     bk_level_meter_read(bk_channel_level_meter(c, pre), stamp, out);
+    return BK_OK;
+}
+
+bk_status bk_mixer_meter_stereo(const bk_unit_class *cls, void *mixer, int strip, int pre,
+                                bk_meter_stamp *stamp, bk_stereo_reading *out) {
+    bk_channel *c = strip_channel(cls, mixer, strip);
+    if (!c) return BK_ERR_ARGUMENT;
+    bk_level_meter_read_stereo(bk_channel_level_meter(c, pre), stamp, out);
     return BK_OK;
 }
 
@@ -736,10 +761,11 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
     d->kind = (int *)malloc((size_t)ns * sizeof(int));
     d->source_node = (int *)malloc((size_t)ns * sizeof(int));
     d->channel_node = (int *)malloc((size_t)ns * sizeof(int));
+    d->insert_node = (int *)malloc(2 * (size_t)(b->num_inserts + 1) * sizeof(int));
     d->sends = (m_send *)malloc((size_t)(b->num_sends + 1) * sizeof(m_send));
     d->id = dup_str(b->id);
     d->name = dup_str(b->name);
-    if (!d->params || !d->parent || !d->kind || !d->source_node || !d->channel_node || !d->sends || !d->id || !d->name) {
+    if (!d->params || !d->parent || !d->kind || !d->source_node || !d->channel_node || !d->insert_node || !d->sends || !d->id || !d->name) {
         free(solo_def);
         goto oom;
     }
@@ -766,6 +792,8 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
         d->channel_node[s] = cs[s].channel;
     }
     memcpy(d->sends, b->sends, (size_t)b->num_sends * sizeof(m_send));
+    memcpy(d->insert_node, ins_node, 2 * (size_t)b->num_inserts * sizeof(int));
+    d->num_inserts = b->num_inserts;
     d->num_sends = b->num_sends;
     d->num_strips = ns;
 

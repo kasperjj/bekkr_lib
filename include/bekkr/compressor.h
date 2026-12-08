@@ -32,6 +32,7 @@
 #define BEKKR_COMPRESSOR_H
 
 #include "bekkr/core.h"
+#include "bekkr/meter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,6 +56,7 @@ typedef struct bk_compressor {
     double makeup_db;
     /* runtime state */
     double env;
+    bk_gr_meter gr_meter;      /* gain reduction, see the class meter hook */
 } bk_compressor;
 
 bk_status bk_compressor_init(bk_compressor *c, float sample_rate);

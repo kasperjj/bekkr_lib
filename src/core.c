@@ -110,6 +110,7 @@ static const bk_unit_class *const k_units[] = {
     &bk_channel_class,
     &bk_gain_class,
     &bk_level_meter_class,
+    &bk_loudness_meter_class,
     &bk_trim_class,
 };
 

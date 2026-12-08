@@ -157,6 +157,13 @@ typedef struct bk_port_info {
  * Unit definitions use designated initializers, so fields added later
  * default to NULL/0. */
 
+/* Kinds of meter a unit can carry (see the class's `meter` hook). */
+typedef enum bk_meter_kind {
+    BK_METER_LEVEL = 0,      /* bk_level_meter: peak, RMS, clips, stereo */
+    BK_METER_LOUDNESS,       /* bk_loudness_meter: LUFS, range, true peak */
+    BK_METER_GAIN_REDUCTION  /* bk_gr_meter: how far dynamics turn down */
+} bk_meter_kind;
+
 typedef struct bk_unit_class {
     const char *id;           /* stable machine name, e.g. "ladder" */
     const char *name;         /* display name, e.g. "Ladder Filter" */
@@ -229,6 +236,13 @@ typedef struct bk_unit_class {
     /* Optional; NULL when the unit uses no randomness. See
      * bk_<name>_seed above. */
     void  (*seed)(void *unit, uint32_t seed);
+
+    /* Optional: the unit's meters, so hosts can find them without knowing
+     * the unit. Returns meter number `index` (0, 1, ...) and sets its
+     * kind, or returns NULL past the last. The pointer is a
+     * bk_level_meter, bk_loudness_meter or bk_gr_meter (bekkr/meter.h) by
+     * kind; read it with that meter's _read() from any thread. */
+    void *(*meter)(void *unit, int index, bk_meter_kind *kind);
 } bk_unit_class;
 
 /* ── Registry ─────────────────────────────────────────────────────── */

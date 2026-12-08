@@ -35,6 +35,7 @@
 #define BEKKR_GLUE_COMPRESSOR_H
 
 #include "bekkr/core.h"
+#include "bekkr/meter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -59,6 +60,7 @@ typedef struct bk_glue_compressor {
     double env;
     double sc_hp_l, sc_hp_r, sc_x_l, sc_x_r;
     double gr_db;
+    bk_gr_meter gr_meter;      /* gain reduction, see the class meter hook */
 } bk_glue_compressor;
 
 bk_status bk_glue_compressor_init(bk_glue_compressor *g, float sample_rate);
