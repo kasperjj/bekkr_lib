@@ -11,7 +11,7 @@
  */
 #include <string.h>
 
-#include "internal.h"
+#include "dsp_delay.h"
 #include "bekkr/plate.h"
 
 /* Buffer lengths at 44.1 kHz. For plain allpasses and delays the buffer
@@ -54,52 +54,11 @@ static const bk_param_info k_params[BK_PLATE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.3f, 0, NULL },
 };
 
-/* ── Delay-line primitives ────────────────────────────────────────── */
-
-/* Schroeder allpass whose delay is the full buffer length. */
-static inline double line_ap(bk_plate_line *ln, double in, double g) {
-    double v = (double)ln->buf[ln->pos];
-    double w = in + g * v;
-    ln->buf[ln->pos] = (float)w;
-    if (++ln->pos >= ln->len) ln->pos = 0;
-    return -g * w + v;
-}
-
-/* Allpass reading at a modulated, linearly interpolated delay. */
-static inline double line_ap_mod(bk_plate_line *ln, double in, double g, double delay) {
-    double tap = (double)ln->pos - delay;
-    while (tap < 0.0) tap += (double)ln->len;
-    while (tap >= (double)ln->len) tap -= (double)ln->len;
-    int i0 = (int)tap;
-    int i1 = i0 + 1; if (i1 >= ln->len) i1 = 0;
-    double f = tap - (double)i0;
-    double v = (1.0 - f) * (double)ln->buf[i0] + f * (double)ln->buf[i1];
-    double w = in + g * v;
-    ln->buf[ln->pos] = (float)w;
-    if (++ln->pos >= ln->len) ln->pos = 0;
-    return -g * w + v;
-}
-
-/* Plain delay of the full buffer length. */
-static inline double line_delay(bk_plate_line *ln, double in) {
-    double out = (double)ln->buf[ln->pos];
-    ln->buf[ln->pos] = (float)in;
-    if (++ln->pos >= ln->len) ln->pos = 0;
-    return out;
-}
-
-/* Value written `back` samples before the next write position. */
-static inline double line_tap(const bk_plate_line *ln, int back) {
-    int i = ln->pos - back;
-    while (i < 0) i += ln->len;
-    return (double)ln->buf[i];
-}
-
 /* ── Setup ─────────────────────────────────────────────────────────── */
 
 /* Every line in allocation order, with its 44.1 kHz length. */
 #define NUM_LINES 12
-static bk_plate_line *line_at(bk_plate *p, int i, int *len_ref) {
+static bk_delay_line *line_at(bk_plate *p, int i, int *len_ref) {
     static const int lens[NUM_LINES] = {
         0, 0, 0, 0,
         MAP1_LEN, TDL1_LEN, AP2_LEN, TDL2_LEN,
@@ -149,9 +108,9 @@ bk_status bk_plate_init(bk_plate *p, float sample_rate, void *memory, size_t mem
     bk_arena arena = { (unsigned char *)memory, memory_size };
     for (int i = 0; i < NUM_LINES; i++) {
         int ref;
-        bk_plate_line *ln = line_at(p, i, &ref);
-        ln->len = bk_scale_len(ref, sample_rate);
-        ln->buf = (float *)bk_arena_take(&arena, (size_t)ln->len * sizeof(float));
+        bk_delay_line *ln = line_at(p, i, &ref);
+        int len = bk_scale_len(ref, sample_rate);
+        dsp_line_init(ln, (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)), len);
     }
 
     double k = sample_rate / BK_REF_RATE;
@@ -173,9 +132,7 @@ bk_status bk_plate_init(bk_plate *p, float sample_rate, void *memory, size_t mem
 void bk_plate_reset(bk_plate *p) {
     for (int i = 0; i < NUM_LINES; i++) {
         int ref;
-        bk_plate_line *ln = line_at(p, i, &ref);
-        memset(ln->buf, 0, (size_t)ln->len * sizeof(float));
-        ln->pos = 0;
+        dsp_line_clear(line_at(p, i, &ref));
     }
     p->lp_in = p->lp_damp1 = p->lp_damp2 = 0.0;
     p->fb1 = p->fb2 = 0.0;
@@ -204,7 +161,7 @@ void bk_plate_tick(bk_plate *p, float *l, float *r) {
     p->lp_in += p->bw_coef * (in - p->lp_in);
     double x = p->lp_in;
 
-    for (int i = 0; i < 4; i++) x = line_ap(&p->diff[i], x, k_diff_g[i]);
+    for (int i = 0; i < 4; i++) x = dsp_line_ap(&p->diff[i], x, k_diff_g[i]);
 
     /* One slow LFO drives both modulated allpasses in opposite phase. */
     double lfo = sin(BK_TWO_PI * p->lfo_phase) * p->lfo_depth;
@@ -215,20 +172,20 @@ void bk_plate_tick(bk_plate *p, float *l, float *r) {
     double fb1 = p->fb1, fb2 = p->fb2;
 
     double a = x + fb2;
-    a = line_ap_mod(&p->map1, a, -0.7, p->mod_base1 + lfo);
-    a = line_delay(&p->tdl1, a);
+    a = dsp_line_ap_mod(&p->map1, a, -0.7, p->mod_base1 + lfo);
+    a = dsp_line_delay(&p->tdl1, a);
     p->lp_damp1 += p->damp_coef * (a - p->lp_damp1);
     a = p->lp_damp1 * decay;
-    a = line_ap(&p->ap2, a, 0.5);
-    a = line_delay(&p->tdl2, a);
+    a = dsp_line_ap(&p->ap2, a, 0.5);
+    a = dsp_line_delay(&p->tdl2, a);
 
     double b = x + fb1;
-    b = line_ap_mod(&p->map3, b, -0.7, p->mod_base2 - lfo);
-    b = line_delay(&p->tdl3, b);
+    b = dsp_line_ap_mod(&p->map3, b, -0.7, p->mod_base2 - lfo);
+    b = dsp_line_delay(&p->tdl3, b);
     p->lp_damp2 += p->damp_coef * (b - p->lp_damp2);
     b = p->lp_damp2 * decay;
-    b = line_ap(&p->ap4, b, 0.5);
-    b = line_delay(&p->tdl4, b);
+    b = dsp_line_ap(&p->ap4, b, 0.5);
+    b = dsp_line_delay(&p->tdl4, b);
 
     p->fb1 = a * decay;
     p->fb2 = b * decay;
@@ -236,20 +193,20 @@ void bk_plate_tick(bk_plate *p, float *l, float *r) {
     /* Seven taps per channel: mostly from the opposite loop, a few from
      * the near one, for a dense, decorrelated early field. */
     const int *tl = p->taps_l, *tr = p->taps_r;
-    double wet_l = 0.6 * (  line_tap(&p->tdl3, tl[0])
-                          + line_tap(&p->tdl3, tl[1])
-                          - line_tap(&p->ap4,  tl[2])
-                          + line_tap(&p->tdl4, tl[3])
-                          - line_tap(&p->tdl1, tl[4])
-                          - line_tap(&p->ap2,  tl[5])
-                          - line_tap(&p->tdl2, tl[6]));
-    double wet_r = 0.6 * (  line_tap(&p->tdl1, tr[0])
-                          + line_tap(&p->tdl1, tr[1])
-                          - line_tap(&p->ap2,  tr[2])
-                          + line_tap(&p->tdl2, tr[3])
-                          - line_tap(&p->tdl3, tr[4])
-                          - line_tap(&p->ap4,  tr[5])
-                          - line_tap(&p->tdl4, tr[6]));
+    double wet_l = 0.6 * (  dsp_line_tap(&p->tdl3, tl[0])
+                          + dsp_line_tap(&p->tdl3, tl[1])
+                          - dsp_line_tap(&p->ap4,  tl[2])
+                          + dsp_line_tap(&p->tdl4, tl[3])
+                          - dsp_line_tap(&p->tdl1, tl[4])
+                          - dsp_line_tap(&p->ap2,  tl[5])
+                          - dsp_line_tap(&p->tdl2, tl[6]));
+    double wet_r = 0.6 * (  dsp_line_tap(&p->tdl1, tr[0])
+                          + dsp_line_tap(&p->tdl1, tr[1])
+                          - dsp_line_tap(&p->ap2,  tr[2])
+                          + dsp_line_tap(&p->tdl2, tr[3])
+                          - dsp_line_tap(&p->tdl3, tr[4])
+                          - dsp_line_tap(&p->ap4,  tr[5])
+                          - dsp_line_tap(&p->tdl4, tr[6]));
 
     double mix = p->params[BK_PLATE_MIX];
     *l = (float)((double)*l * (1.0 - mix) + wet_l * mix);

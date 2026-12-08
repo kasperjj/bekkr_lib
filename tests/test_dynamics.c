@@ -181,6 +181,23 @@ static void test_transient_shaper(void) {
     CHECK(diffs > 5, "crackle adds pops (%d)", diffs);
     /* ~0.7 s into the silence the body envelope (150 ms release) is gone. */
     CHECK(peak_of(tb + 44000, 4000) == 0.0f, "crackle silent in silence");
+
+    /* Seeding: same seed same pops, another seed other pops. */
+    static float s1[9600], s2[9600];
+    const uint32_t seeds[3] = { 5u, 5u, 6u };
+    int same = 1, differ = 0;
+    for (int k = 0; k < 3; k++) {
+        bk_transient_shaper t;
+        bk_transient_shaper_init(&t, SR);
+        bk_transient_shaper_set_param(&t, BK_TRANSIENT_SHAPER_CRACKLE, 1.0f);
+        bk_transient_shaper_seed(&t, seeds[k]);
+        float *dst = k == 0 ? s1 : s2;
+        bk_transient_shaper_process(&t, tone, dst, 9600);
+        if (k == 1) same = memcmp(s1, s2, sizeof(s1)) == 0;
+        if (k == 2) differ = memcmp(s1, s2, sizeof(s1)) != 0;
+    }
+    CHECK(same, "transient seed repeatable");
+    CHECK(differ, "transient seed changes the pops");
 }
 
 /* ── glue compressor ──────────────────────────────────────────────── */

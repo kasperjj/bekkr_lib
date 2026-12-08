@@ -14,10 +14,14 @@
  * a 200 ms time constant. Clicks arrive at random (probability per
  * second ∝ dust²) with random sign and size ∝ dust.
  *
- * Randomness comes from a small generator inside the unit (no global
- * state); reset() reseeds it, so output after reset is repeatable.
- * Dust is noise added to the wet path, so with dust above 0 the unit
- * crackles even on silent input.
+ * Randomness comes from a per-instance generator (no global state), so
+ * renders are repeatable: bk_wobble_dust_seed() picks the sequence and
+ * reset restarts it.
+ *
+ * Crackles on silence: dust is noise added to the wet path, so with dust
+ * above 0 (the default is 0.3) the unit makes sound even when its input
+ * is silent. Its class carries BK_UNIT_SELF_NOISE. Set dust to 0 for a
+ * pure wobble that stays silent on silence.
  *
  * Memory: the delay line lives in memory you provide; ask
  * bk_wobble_dust_memory_size() for the size at your sample rate (8 KB
@@ -27,7 +31,7 @@
  *   size_t size = bk_wobble_dust_memory_size(48000.0f);
  *   bk_wobble_dust w;
  *   bk_wobble_dust_init(&w, 48000.0f, malloc(size), size);
- *   bk_wobble_dust_set_param(&w, BK_WOBBLE_DUST_DUST, 0.3f);
+ *   bk_wobble_dust_set_param(&w, BK_WOBBLE_DUST_WOBBLE, 0.8f);
  *   bk_wobble_dust_process(&w, buf, buf, n);
  */
 #ifndef BEKKR_WOBBLE_DUST_H
@@ -43,7 +47,7 @@ extern "C" {
 
 typedef enum bk_wobble_dust_param {
     BK_WOBBLE_DUST_WOBBLE = 0,  /* 0 .. 1, default 0.5: pitch warp depth */
-    BK_WOBBLE_DUST_DUST,        /* 0 .. 1, default 0: crackle density/level */
+    BK_WOBBLE_DUST_DUST,        /* 0 .. 1, default 0.3: crackle density/level */
     BK_WOBBLE_DUST_MIX,         /* 0 .. 1 (dry .. wet), default 0.6 */
     BK_WOBBLE_DUST_NUM_PARAMS
 } bk_wobble_dust_param;
@@ -51,6 +55,7 @@ typedef enum bk_wobble_dust_param {
 typedef struct bk_wobble_dust {
     float  params[BK_WOBBLE_DUST_NUM_PARAMS];
     double sample_rate;
+    uint32_t seed;
     /* derived */
     double approach;      /* random-walk glide coefficient */
     double base_len;      /* samples */
@@ -69,8 +74,11 @@ typedef struct bk_wobble_dust {
 size_t bk_wobble_dust_memory_size(float sample_rate);
 bk_status bk_wobble_dust_init(bk_wobble_dust *w, float sample_rate, void *memory,
                               size_t memory_size);
-/* Clears the delay line and reseeds the random generator. */
+/* Clears the delay line and restarts the random sequence. */
 void  bk_wobble_dust_reset(bk_wobble_dust *w);
+/* Seed the wobble and dust generator: the sequence restarts from `seed`
+ * now and at every reset. 0 selects the default seed. */
+void  bk_wobble_dust_seed(bk_wobble_dust *w, uint32_t seed);
 void  bk_wobble_dust_set_param(bk_wobble_dust *w, int param, float value);
 float bk_wobble_dust_get_param(const bk_wobble_dust *w, int param);
 float bk_wobble_dust_tick(bk_wobble_dust *w, float in);

@@ -399,6 +399,23 @@ static void test_tape(void) {
         if (i > 22050) pk = fmaxf(pk, fabsf(l));
     }
     CHECK(pk < 0.85f, "tape: drive compresses peaks (%g)", pk);
+
+    /* Seeding the scrape: same seed same wobble, another seed another. */
+    bk_tape_set_param(&t, BK_TAPE_DRIVE, 0.0f);
+    bk_tape_set_param(&t, BK_TAPE_WOW, 1.0f);
+    static float runs[3][4800];
+    const uint32_t seeds[3] = { 11u, 11u, 12u };
+    for (int k = 0; k < 3; k++) {
+        bk_tape_seed(&t, seeds[k]);
+        bk_tape_reset(&t);
+        for (int i = 0; i < 4800; i++) {
+            float l = sinf(TWO_PI_F * 1000.0f * (float)i / SR), r = l;
+            bk_tape_tick(&t, &l, &r);
+            runs[k][i] = l;
+        }
+    }
+    CHECK(memcmp(runs[0], runs[1], sizeof(runs[0])) == 0, "tape: seed repeatable");
+    CHECK(memcmp(runs[0], runs[2], sizeof(runs[0])) != 0, "tape: seed changes the scrape");
     free(mem);
 }
 

@@ -54,14 +54,13 @@ typedef struct bk_air_exciter {
     float  params[BK_AIR_EXCITER_NUM_PARAMS];
     double sample_rate;
     /* derived */
-    double a1, a2, a3;            /* SVF highpass coefficients */
+    double svf[4];                /* SVF highpass coefficients */
     double drive, bias, tb, inorm;
     double gmax;                  /* lift ceiling, linear */
     double atk, rel, kg;          /* envelope and gain smoothing */
     double lp[5];                 /* oversampler decimation lowpass */
     /* state */
-    double split_ic1[2], split_ic2[2];
-    double post_ic1[2], post_ic2[2];
+    double split[2][2], post[2][2];   /* SVF states [channel] */
     double os_hist[2][3];
     double os_lp[2][2];
     double env;

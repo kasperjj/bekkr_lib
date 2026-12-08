@@ -20,7 +20,8 @@
  */
 #include <string.h>
 
-#include "drums_shared.h"
+#include "drum_common.h"
+#include "dsp_filter.h"
 #include "bekkr/hat.h"
 
 #define DEFAULT_SEED 0x4A740001u
@@ -88,7 +89,7 @@ bk_status bk_hat_init(bk_hat *h, float sample_rate) {
 void bk_hat_reset(bk_hat *h) {
     for (int i = 0; i < 6; i++) h->phases[i] = 0.0;
     h->amp = 0.0;
-    h->hp_ic1 = h->hp_ic2 = h->bp_ic1 = h->bp_ic2 = 0.0;
+    h->hp[0] = h->hp[1] = h->bp[0] = h->bp[1] = 0.0;
     h->rng = h->seed;
 }
 
@@ -103,8 +104,8 @@ float bk_hat_get_param(const bk_hat *h, int param) {
     return h->params[param];
 }
 
-void bk_hat_set_seed(bk_hat *h, uint32_t seed) {
-    h->seed = bk_drum_seed(seed);
+void bk_hat_seed(bk_hat *h, uint32_t seed) {
+    h->seed = seed ? seed : DEFAULT_SEED;
     h->rng = h->seed;
 }
 
@@ -130,16 +131,10 @@ float bk_hat_tick(bk_hat *h) {
 
     const double k_hp = 1.0 / 0.7;
     double v1, v2;
-    bk_drum_svf hp = { h->hp_ic1, h->hp_ic2 };
-    bk_drum_svf_tick(&hp, mix, h->g_hp, k_hp, &v1, &v2);
-    h->hp_ic1 = hp.ic1;
-    h->hp_ic2 = hp.ic2;
+    dsp_svf_tick_gk(h->hp, mix, h->g_hp, k_hp, &v1, &v2);
     double hp_out = mix - k_hp * v1 - v2;
 
-    bk_drum_svf bp = { h->bp_ic1, h->bp_ic2 };
-    bk_drum_svf_tick(&bp, hp_out, h->g_bp, h->k_bp, &v1, &v2);
-    h->bp_ic1 = bp.ic1;
-    h->bp_ic2 = bp.ic2;
+    dsp_svf_tick_gk(h->bp, hp_out, h->g_bp, h->k_bp, &v1, &v2);
     double bp_out = tanh(v1 / h->sqrt_q * 1.2);
 
     double out = bp_out * h->amp;
@@ -164,6 +159,7 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     (void)in;
     bk_hat_process((bk_hat *)u, out[0], n);
 }
+static void  g_seed(void *u, uint32_t seed) { bk_hat_seed((bk_hat *)u, seed); }
 static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_hat_trigger((bk_hat *)u, vel);
@@ -190,4 +186,5 @@ const bk_unit_class bk_hat_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .seed = g_seed,
 };

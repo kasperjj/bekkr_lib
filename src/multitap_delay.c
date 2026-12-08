@@ -15,7 +15,8 @@
  */
 #include <string.h>
 
-#include "internal.h"
+#include "dsp_delay.h"
+#include "dsp_filter.h"
 #include "bekkr/multitap_delay.h"
 
 #define FILTER_DEADZONE 0.035f
@@ -68,13 +69,7 @@ static void update_tap(bk_multitap_delay *d, int i) {
     double q = 0.7 + amt * (2.0 - 0.7);
     double cutoff = t->is_lowpass ? 20000.0 * pow(50.0 / 20000.0, amt)
                                   : 50.0 * pow(20000.0 / 50.0, amt);
-    double nyq_guard = 0.49 * sr;
-    if (cutoff > nyq_guard) cutoff = nyq_guard;
-    double g = tan(BK_PI * cutoff / sr);
-    t->k = 1.0 / q;
-    t->a1 = 1.0 / (1.0 + g * (g + t->k));
-    t->a2 = g * t->a1;
-    t->a3 = g * t->a2;
+    dsp_svf_make(t->svf, dsp_svf_g(cutoff, sr, 0.49), 1.0 / q);
 }
 
 static void update_derived(bk_multitap_delay *d) {
@@ -112,7 +107,7 @@ void bk_multitap_delay_reset(bk_multitap_delay *d) {
     d->fb_lp = 0.0;
     for (int i = 0; i < 3; i++) {
         d->taps[i].cur_len = 0.0;
-        d->taps[i].ic1 = d->taps[i].ic2 = 0.0;
+        d->taps[i].svf_s[0] = d->taps[i].svf_s[1] = 0.0;
     }
 }
 
@@ -146,19 +141,13 @@ void bk_multitap_delay_tick(bk_multitap_delay *d, float *l, float *r) {
 
         double pos = (double)d->write - t->cur_len;
         while (pos < 0.0) pos += (double)len;
-        int i0 = (int)floor(pos);
-        if (i0 >= len) i0 -= len;
-        int i1 = i0 + 1; if (i1 >= len) i1 = 0;
-        double f = pos - floor(pos);
-        double v = (1.0 - f) * (double)d->buf[i0] + f * (double)d->buf[i1];
+        if (pos >= (double)len) pos -= (double)len;
+        double v = dsp_ring_lerp(d->buf, len, pos);
 
         if (t->filter_on) {
-            double v3 = v - t->ic2;
-            double v1 = t->a1 * t->ic1 + t->a2 * v3;
-            double v2 = t->ic2 + t->a2 * t->ic1 + t->a3 * v3;
-            t->ic1 = 2.0 * v1 - t->ic1;
-            t->ic2 = 2.0 * v2 - t->ic2;
-            v = t->is_lowpass ? v2 : (v - t->k * v1 - v2);
+            double v1, v2;
+            dsp_svf_tick(t->svf, t->svf_s, v, &v1, &v2);
+            v = t->is_lowpass ? v2 : (v - t->svf[DSP_SVF_K] * v1 - v2);
         }
         out[i] = v;
     }

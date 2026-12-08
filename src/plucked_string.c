@@ -13,8 +13,51 @@
  */
 #include <string.h>
 
-#include "voices_shared.h"
+#include "dsp_rng.h"
+#include "internal.h"
 #include "bekkr/plucked_string.h"
+
+/* ── Karplus–Strong loop ──────────────────────────────────────────────
+ *
+ * One circular delay line of `period` samples closed by a one-pole
+ * lowpass (damping), a loop gain and a first-order allpass for the
+ * fractional part of the period (Jaffe & Smith). */
+
+/* Longest loop at 44.1 kHz, in samples (lowest note ≈ 10.8 Hz). */
+#define LOOP_LEN_REF 4096
+/* Shortest loop in samples, at any rate. */
+#define LOOP_MIN 4
+
+/* Split an ideal (fractional) period into integer + allpass parts. The
+ * integer part is ideal − 0.5 truncated, so frac stays in 0.5 .. 1.5,
+ * keeping the allpass pole away from −1. */
+static void loop_split(const bk_string_loop *l, double ideal, int *period, double *frac) {
+    int p = (int)(ideal - 0.5);
+    if (p < LOOP_MIN) p = LOOP_MIN;
+    if (p > l->cap) p = l->cap;
+    double f = ideal - (double)p;
+    if (f < 0.0) f = 0.0;
+    if (f > 1.5) f = 1.5;
+    *period = p;
+    *frac = f;
+}
+
+/* Damping lowpass + loop gain + tuning allpass on the sample `curr`
+ * just read at the head. Returns the value to write back. */
+static inline double loop_filter(bk_string_loop *l, double curr, double damp_coef, double gain) {
+    l->lp += damp_coef * (curr - l->lp);
+    double ap_in = l->lp * gain;
+    double c = (1.0 - l->frac) / (1.0 + l->frac);
+    double out = c * (ap_in - l->ap_y) + l->ap_x;
+    l->ap_x = ap_in;
+    l->ap_y = out;
+    return out;
+}
+
+static inline void loop_write_advance(bk_string_loop *l, double v) {
+    l->buf[l->pos] = (float)v;
+    l->pos = (l->pos + 1) % l->period;
+}
 
 static const bk_param_info k_params[BK_PLUCKED_STRING_NUM_PARAMS] = {
     { "decay", "Decay", "",
@@ -36,13 +79,16 @@ static const bk_param_info k_params[BK_PLUCKED_STRING_NUM_PARAMS] = {
 
 size_t bk_plucked_string_memory_size(float sample_rate) {
     if (!(sample_rate > 0.0f)) return 0;
-    return bkv_loop_bytes(sample_rate);
+    return (size_t)bk_scale_len(LOOP_LEN_REF, sample_rate) * sizeof(float);
 }
 
 static void update_derived(bk_plucked_string *s) {
     double sr = s->sample_rate;
     s->loop_gain = 0.95 + (double)s->params[BK_PLUCKED_STRING_DECAY] * 0.049;
-    s->damp_coef = bkv_damp_coef(s->params[BK_PLUCKED_STRING_DAMPING], sr);
+    /* Damping 0..1 → one-pole coefficient 0.95 (bright) .. 0.10 (dull)
+     * at 44.1 kHz, rescaled so the cutoff holds at any rate. */
+    s->damp_coef = bk_onepole_rescale(
+        0.95 - (double)s->params[BK_PLUCKED_STRING_DAMPING] * 0.85, sr);
     s->smooth_coef = bk_onepole_rescale(
         0.05 + (double)s->params[BK_PLUCKED_STRING_HARDNESS] * 0.95, sr);
 }
@@ -54,7 +100,7 @@ bk_status bk_plucked_string_init(bk_plucked_string *s, float sample_rate,
     memset(s, 0, sizeof(*s));
     s->sample_rate = sample_rate;
     s->loop.buf = (float *)memory;
-    s->loop.cap = bk_scale_len(BKV_LOOP_LEN_REF, sample_rate);
+    s->loop.cap = bk_scale_len(LOOP_LEN_REF, sample_rate);
     for (int i = 0; i < BK_PLUCKED_STRING_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
     update_derived(s);
     bk_plucked_string_reset(s);
@@ -66,11 +112,18 @@ void bk_plucked_string_reset(bk_plucked_string *s) {
     s->loop.pos = 0;
     s->loop.period = 0;
     s->loop.frac = 0.0;
-    bkv_loop_clear_filters(&s->loop);
-    s->rng = BKV_SEED;
+    s->loop.lp = 0.0;
+    s->loop.ap_x = 0.0;
+    s->loop.ap_y = 0.0;
+    s->rng = dsp_rng_seed(s->seed);
     s->note_freq = 0.0;
     s->velocity = 0.0;
     s->pending = 0;
+}
+
+void bk_plucked_string_seed(bk_plucked_string *s, uint32_t seed) {
+    s->seed = seed;
+    s->rng = dsp_rng_seed(seed);
 }
 
 void bk_plucked_string_set_param(bk_plucked_string *s, int param, float value) {
@@ -96,14 +149,14 @@ void bk_plucked_string_note_on(bk_plucked_string *s, float frequency, float velo
 /* Fill one period with smoothed noise: the pluck. */
 static void pluck(bk_plucked_string *s) {
     bk_string_loop *l = &s->loop;
-    bkv_loop_split(l, s->sample_rate / s->note_freq, &l->period, &l->frac);
+    loop_split(l, s->sample_rate / s->note_freq, &l->period, &l->frac);
     l->ap_x = 0.0;
     l->ap_y = 0.0;
     double amp = (double)s->params[BK_PLUCKED_STRING_EXCITATION] * s->velocity;
     double k = s->smooth_coef;
     double prev = 0.0;
     for (int i = 0; i < l->period; i++) {
-        double r = bkv_white(&s->rng);
+        double r = dsp_rng_bipolar(&s->rng);
         double v = prev + k * (r - prev);
         prev = v;
         l->buf[i] = (float)(v * amp);
@@ -119,8 +172,8 @@ float bk_plucked_string_tick(bk_plucked_string *s) {
     if (l->period <= 0) return 0.0f;
 
     float curr = l->buf[l->pos];
-    double out = bkv_loop_filter(l, curr, s->damp_coef, s->loop_gain);
-    bkv_loop_write_advance(l, out);
+    double out = loop_filter(l, curr, s->damp_coef, s->loop_gain);
+    loop_write_advance(l, out);
     return curr;
 }
 
@@ -143,6 +196,7 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
 static void  g_note_on(void *u, float hz, float vel) {
     bk_plucked_string_note_on((bk_plucked_string *)u, hz, vel);
 }
+static void  g_seed(void *u, uint32_t seed) { bk_plucked_string_seed((bk_plucked_string *)u, seed); }
 
 const bk_unit_class bk_plucked_string_class = {
     .id = "plucked_string",
@@ -167,4 +221,5 @@ const bk_unit_class bk_plucked_string_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .seed = g_seed,
 };

@@ -20,7 +20,7 @@
  *
  * The noise comes from a per-instance generator, so renders are
  * repeatable: bk_hat_reset() restarts it from the seed. Give layered
- * instances different seeds with bk_hat_set_seed().
+ * instances different seeds with bk_hat_seed().
  *
  * Triggering: bk_hat_trigger(). Through the generic class, note_on
  * fires the voice and ignores the note frequency; there is no note_off.
@@ -72,7 +72,7 @@ typedef struct bk_hat {
     /* state */
     double phases[6];
     double amp;
-    double hp_ic1, hp_ic2, bp_ic1, bp_ic2;
+    double hp[2], bp[2];       /* filter states */
     uint32_t rng;
 } bk_hat;
 
@@ -81,9 +81,10 @@ bk_status bk_hat_init(bk_hat *h, float sample_rate);
 void  bk_hat_reset(bk_hat *h);
 void  bk_hat_set_param(bk_hat *h, int param, float value);
 float bk_hat_get_param(const bk_hat *h, int param);
-/* Seed for the noise generator (0 picks a fixed nonzero seed). Takes
- * effect now and at every reset. */
-void  bk_hat_set_seed(bk_hat *h, uint32_t seed);
+/* Seed the noise generator: the sequence restarts from `seed` now and
+ * at every reset. 0 selects this voice's own default seed (each drum
+ * has a different one, so layered voices don't share noise). */
+void  bk_hat_seed(bk_hat *h, uint32_t seed);
 /* Fire the voice. `velocity` 0 .. 1 sets the peak level. */
 void  bk_hat_trigger(bk_hat *h, float velocity);
 float bk_hat_tick(bk_hat *h);

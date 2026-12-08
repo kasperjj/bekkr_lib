@@ -8,13 +8,11 @@
  */
 #include <string.h>
 
-#include "internal.h"
+#include "dsp_filter.h"
 #include "bekkr/multiband_imager.h"
 
 #define F_LO 200.0
 #define F_HI 2000.0
-
-enum { LP_HI = 0, HP_HI, LP_LO, HP_LO };
 
 static const bk_param_info k_params[BK_MULTIBAND_IMAGER_NUM_PARAMS] = {
     { "width_low", "Low Width", "",
@@ -31,42 +29,12 @@ static const bk_param_info k_params[BK_MULTIBAND_IMAGER_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 2.0f, 1.0f, 0, NULL },
 };
 
-/* Second-order Butterworth (Q = 1/√2) lowpass or highpass. */
-static void butterworth2(bk_multiband_imager_biquad *c, double fc, double sr, int hp) {
-    if (fc > 0.49 * sr) fc = 0.49 * sr;
-    double omega = BK_TWO_PI * fc / sr;
-    double cos_w = cos(omega);
-    double alpha = sin(omega) / (2.0 * 0.7071067811865476);
-    double a0 = 1.0 + alpha;
-    double k = hp ? (1.0 + cos_w) / 2.0 : (1.0 - cos_w) / 2.0;
-    c->b0 = k / a0;
-    c->b1 = hp ? -(1.0 + cos_w) / a0 : (1.0 - cos_w) / a0;
-    c->b2 = k / a0;
-    c->a1 = (-2.0 * cos_w) / a0;
-    c->a2 = (1.0 - alpha) / a0;
-}
-
-static inline double biquad(const bk_multiband_imager_biquad *c, double x, double *st) {
-    double y = c->b0 * x + c->b1 * st[0] + c->b2 * st[1] - c->a1 * st[2] - c->a2 * st[3];
-    st[1] = st[0]; st[0] = x;
-    st[3] = st[2]; st[2] = y;
-    return y;
-}
-
-/* Fourth-order Linkwitz-Riley: the same Butterworth section twice. */
-static inline double lr4(bk_multiband_imager *m, int f, int ch, double x) {
-    double y = biquad(&m->coef[f], x, m->state[f][0][ch]);
-    return biquad(&m->coef[f], y, m->state[f][1][ch]);
-}
-
 bk_status bk_multiband_imager_init(bk_multiband_imager *m, float sample_rate) {
     if (!m || !(sample_rate > 0.0f)) return BK_ERR_ARGUMENT;
     memset(m, 0, sizeof(*m));
     m->sample_rate = sample_rate;
-    butterworth2(&m->coef[LP_HI], F_HI, m->sample_rate, 0);
-    butterworth2(&m->coef[HP_HI], F_HI, m->sample_rate, 1);
-    butterworth2(&m->coef[LP_LO], F_LO, m->sample_rate, 0);
-    butterworth2(&m->coef[HP_LO], F_LO, m->sample_rate, 1);
+    dsp_lr4_make(m->xo[0], F_HI, m->sample_rate);
+    dsp_lr4_make(m->xo[1], F_LO, m->sample_rate);
     for (int i = 0; i < BK_MULTIBAND_IMAGER_NUM_PARAMS; i++) m->params[i] = k_params[i].def;
     return BK_OK;
 }
@@ -91,10 +59,9 @@ void bk_multiband_imager_tick(bk_multiband_imager *m, float *l, float *r) {
     /* Split at 2 kHz first, then split the lower part at 200 Hz: the
      * 200 Hz allpass rotation at 2 kHz is then the only phase mismatch. */
     for (int ch = 0; ch < 2; ch++) {
-        double lowmid = lr4(m, LP_HI, ch, in[ch]);
-        band[2][ch] = lr4(m, HP_HI, ch, in[ch]);
-        band[0][ch] = lr4(m, LP_LO, ch, lowmid);
-        band[1][ch] = lr4(m, HP_LO, ch, lowmid);
+        double lowmid;
+        dsp_lr4_split(m->xo[0], m->state[0][ch], in[ch], &lowmid, &band[2][ch]);
+        dsp_lr4_split(m->xo[1], m->state[1][ch], lowmid, &band[0][ch], &band[1][ch]);
     }
     double out_l = 0.0, out_r = 0.0;
     for (int b = 0; b < 3; b++) {

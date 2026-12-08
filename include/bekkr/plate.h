@@ -45,13 +45,6 @@ typedef enum bk_plate_param {
     BK_PLATE_NUM_PARAMS
 } bk_plate_param;
 
-/* A circular delay line inside the plate. Private. */
-typedef struct bk_plate_line {
-    float *buf;
-    int    len;
-    int    pos;
-} bk_plate_line;
-
 typedef struct bk_plate {
     float  params[BK_PLATE_NUM_PARAMS];
     double sample_rate;
@@ -62,9 +55,9 @@ typedef struct bk_plate {
     double lfo_inc;
     int    taps_l[7], taps_r[7];  /* output tap offsets, samples */
     /* lines */
-    bk_plate_line diff[4];        /* input diffusers */
-    bk_plate_line map1, tdl1, ap2, tdl2;   /* loop 1 */
-    bk_plate_line map3, tdl3, ap4, tdl4;   /* loop 2 */
+    bk_delay_line diff[4];        /* input diffusers */
+    bk_delay_line map1, tdl1, ap2, tdl2;   /* loop 1 */
+    bk_delay_line map3, tdl3, ap4, tdl4;   /* loop 2 */
     /* state */
     double lp_in, lp_damp1, lp_damp2;
     double fb1, fb2;

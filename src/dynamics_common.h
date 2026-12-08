@@ -1,17 +1,21 @@
 /*
- * Private helpers shared by the dynamics batch (compressors, gates,
- * tempo-locked gain units). Not installed.
+ * Private helpers for the dynamics units (compressors, dynamic EQ) and
+ * the bus processors with a built-in compressor. Not installed.
  *
  * Copyright (c) 2026 Kasper Jeppe Jeppesen. MIT License, see LICENSE.
+ *
+ *   bk_dyn_knee_gr_db     soft-knee static curve → gain reduction in dB
+ *   bk_dyn_speed_coeffs   one "speed" control → attack/release coefficients
  */
-#ifndef BEKKR_DYNAMICS_SHARED_H
-#define BEKKR_DYNAMICS_SHARED_H
+#ifndef BEKKR_DYNAMICS_COMMON_H
+#define BEKKR_DYNAMICS_COMMON_H
 
 #include "internal.h"
 
 /* Soft-knee static curve (quadratic spline through the knee), as in
- * Giannoulis, Massberg & Reiss 2012. Returns gain reduction in dB (>= 0)
- * for a detector level `env_db`. */
+ * D. Giannoulis, M. Massberg and J. D. Reiss, "Digital Dynamic Range
+ * Compressor Design—A Tutorial and Analysis", JAES 60(6), 2012. Returns
+ * gain reduction in dB (>= 0) for a detector level `env_db`. */
 static inline double bk_dyn_knee_gr_db(double env_db, double thr_db, double ratio,
                                        double knee) {
     double over = env_db - thr_db;
@@ -40,20 +44,4 @@ static inline void bk_dyn_speed_coeffs(double speed, double sample_rate,
     *rel = bk_onepole_tau(rel_ms * 0.001, sample_rate);
 }
 
-/* Beat divisions shared by the tempo-locked units. Index → length in
- * beats (quarter notes). */
-#define BK_DYN_NUM_DIVISIONS 10
-#define BK_DYN_DIVISION_LABELS \
-    { "1/1", "1/2.", "1/2", "1/4.", "1/4T", "1/4", "1/8.", "1/8T", "1/8", "1/16" }
-
-static inline double bk_dyn_division_beats(int index) {
-    /* In twelfths of a beat, so triplets stay exact. */
-    static const double twelfths[BK_DYN_NUM_DIVISIONS] = {
-        48.0, 36.0, 24.0, 18.0, 16.0, 12.0, 9.0, 8.0, 6.0, 3.0
-    };
-    if (index < 0) index = 0;
-    if (index >= BK_DYN_NUM_DIVISIONS) index = BK_DYN_NUM_DIVISIONS - 1;
-    return twelfths[index] / 12.0;
-}
-
-#endif /* BEKKR_DYNAMICS_SHARED_H */
+#endif /* BEKKR_DYNAMICS_COMMON_H */

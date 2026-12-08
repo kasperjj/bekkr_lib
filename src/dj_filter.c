@@ -10,7 +10,7 @@
  */
 #include <string.h>
 
-#include "filters_shared.h"
+#include "dsp_filter.h"
 #include "bekkr/dj_filter.h"
 
 #define DEADZONE 0.025
@@ -41,7 +41,7 @@ static void update_derived(bk_dj_filter *f) {
     } else {
         cutoff = 50.0 * pow(20000.0 / 50.0, t);
     }
-    flt_svf_make(f->coef, flt_svf_g(cutoff, f->sample_rate, 0.49), 1.0 / q);
+    dsp_svf_make(f->coef, dsp_svf_g(cutoff, f->sample_rate, 0.49), 1.0 / q);
 }
 
 bk_status bk_dj_filter_init(bk_dj_filter *f, float sample_rate) {
@@ -70,11 +70,11 @@ float bk_dj_filter_get_param(const bk_dj_filter *f, int param) {
 
 void bk_dj_filter_tick(bk_dj_filter *f, float *l, float *r) {
     float *io[2] = { l, r };
-    const double k = f->coef[FLT_SVF_K];
+    const double k = f->coef[DSP_SVF_K];
     for (int ch = 0; ch < 2; ch++) {
         double in = (double)*io[ch];
         double v1, v2;
-        flt_svf_tick(f->coef, f->ic[ch], in, &v1, &v2);
+        dsp_svf_tick(f->coef, f->ic[ch], in, &v1, &v2);
         if (f->bypass) continue;
         *io[ch] = (float)(f->lowpass ? v2 : in - k * v1 - v2);
     }

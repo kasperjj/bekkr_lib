@@ -54,9 +54,7 @@ typedef struct bk_spring {
     /* derived */
     double decay, chirp, damp_alpha, hp_alpha;
     /* per channel */
-    float *dly[2];
-    int    dly_len[2];
-    int    dly_pos[2];
+    bk_delay_line dly[2];
     double ap_x[2][BK_SPRING_STAGES];
     double ap_y[2][BK_SPRING_STAGES];
     double damp[2];

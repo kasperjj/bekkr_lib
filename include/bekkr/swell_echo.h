@@ -50,13 +50,6 @@ typedef enum bk_swell_echo_param {
     BK_SWELL_ECHO_NUM_PARAMS
 } bk_swell_echo_param;
 
-/* A circular buffer inside the echo. Private. */
-typedef struct bk_swell_echo_line {
-    float *buf;
-    int    len;
-    int    pos;
-} bk_swell_echo_line;
-
 typedef struct bk_swell_echo {
     float  params[BK_SWELL_ECHO_NUM_PARAMS];
     double sample_rate;
@@ -67,7 +60,7 @@ typedef struct bk_swell_echo {
     double atk;             /* swell envelope attack coefficient */
     double rel, damp;       /* fixed coefficients rescaled to the rate */
     /* lines (host memory) */
-    bk_swell_echo_line line, ap[3];
+    bk_delay_line line, ap[3];
     /* runtime state */
     double damp_state;
     double env;

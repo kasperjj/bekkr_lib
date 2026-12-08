@@ -14,7 +14,7 @@
  */
 #include <string.h>
 
-#include "filters_shared.h"
+#include "dsp_filter.h"
 #include "bekkr/vocoder.h"
 
 static const double k_freqs[BK_VOCODER_BANDS] = {
@@ -37,7 +37,7 @@ static const bk_param_info k_params[BK_VOCODER_NUM_PARAMS] = {
 
 static void update_derived(bk_vocoder *v) {
     double inv_q = 1.0 / (double)v->params[BK_VOCODER_Q];
-    for (int b = 0; b < BK_VOCODER_BANDS; b++) flt_svf_make(v->coef[b], v->g[b], inv_q);
+    for (int b = 0; b < BK_VOCODER_BANDS; b++) dsp_svf_make(v->coef[b], v->g[b], inv_q);
     double resp = v->params[BK_VOCODER_RESPONSE];
     v->attack = bk_onepole_tau(resp, v->sample_rate);
     v->release = bk_onepole_rescale(0.25 * bk_onepole_tau(resp, BK_REF_RATE), v->sample_rate);
@@ -48,7 +48,7 @@ bk_status bk_vocoder_init(bk_vocoder *v, float sample_rate) {
     memset(v, 0, sizeof(*v));
     v->sample_rate = sample_rate;
     for (int b = 0; b < BK_VOCODER_BANDS; b++)
-        v->g[b] = flt_svf_g(k_freqs[b], sample_rate, 0.45);
+        v->g[b] = dsp_svf_g(k_freqs[b], sample_rate, 0.45);
     for (int i = 0; i < BK_VOCODER_NUM_PARAMS; i++) v->params[i] = k_params[i].def;
     update_derived(v);
     return BK_OK;
@@ -77,11 +77,11 @@ float bk_vocoder_tick(bk_vocoder *v, float carrier, float modulator) {
     for (int b = 0; b < BK_VOCODER_BANDS; b++) {
         const double *c = v->coef[b];
         double v1, v2;
-        flt_svf_tick(c, v->mod_ic[b], modu, &v1, &v2);
-        double bm = fabs(v1 * c[FLT_SVF_K]);
+        dsp_svf_tick(c, v->mod_ic[b], modu, &v1, &v2);
+        double bm = fabs(v1 * c[DSP_SVF_K]);
         v->env[b] += ((bm > v->env[b]) ? v->attack : v->release) * (bm - v->env[b]);
-        flt_svf_tick(c, v->car_ic[b], in, &v1, &v2);
-        wet += (v1 * c[FLT_SVF_K]) * v->env[b];
+        dsp_svf_tick(c, v->car_ic[b], in, &v1, &v2);
+        wet += (v1 * c[DSP_SVF_K]) * v->env[b];
     }
     wet *= 8.0;   /* make-up: band envelopes run well under unity */
     double mix = v->params[BK_VOCODER_MIX];

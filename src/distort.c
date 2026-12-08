@@ -16,7 +16,7 @@
 #include <string.h>
 
 #include "internal.h"
-#include "distortion_shared.h"
+#include "dsp_saturate.h"
 #include "bekkr/distort.h"
 
 static const char *const k_type_choices[] = { "Soft", "Hard", "Fold", "Crush" };
@@ -96,7 +96,7 @@ float bk_distort_tick(bk_distort *d, float input) {
         y = sin(driven * BK_PI * 0.5);
         break;
     default: /* BK_DISTORT_CRUSH */
-        if (bk_hold_due(&d->hold_pos, d->hold_period))
+        if (dsp_hold_due(&d->hold_pos, d->hold_period))
             d->held = (float)(round(in * d->levels) / d->levels);
         y = (double)d->held;
         break;

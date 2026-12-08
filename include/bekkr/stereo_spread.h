@@ -54,12 +54,6 @@ typedef enum bk_stereo_spread_param {
 
 #define BK_STEREO_SPREAD_STAGES 3
 
-/* One allpass delay line. Private. */
-typedef struct bk_stereo_spread_line {
-    float *buf;
-    int    pos;
-} bk_stereo_spread_line;
-
 typedef struct bk_stereo_spread {
     float  params[BK_STEREO_SPREAD_NUM_PARAMS];
     double sample_rate;
@@ -68,8 +62,7 @@ typedef struct bk_stereo_spread {
     double len[2][BK_STEREO_SPREAD_STAGES];   /* allpass delays, samples */
     double bass_coef;
     /* state */
-    bk_stereo_spread_line lines[2][BK_STEREO_SPREAD_STAGES];
-    int    line_len;
+    bk_delay_line lines[2][BK_STEREO_SPREAD_STAGES];
     double bass_lp;
 } bk_stereo_spread;
 

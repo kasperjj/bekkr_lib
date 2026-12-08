@@ -10,7 +10,7 @@
  */
 #include <string.h>
 
-#include "voices_shared.h"
+#include "voice_common.h"
 #include "bekkr/pulse_osc.h"
 
 static const bk_param_info k_params[BK_PULSE_OSC_NUM_PARAMS] = {
@@ -34,9 +34,9 @@ static const bk_param_info k_params[BK_PULSE_OSC_NUM_PARAMS] = {
 };
 
 static void update_derived(bk_pulse_osc *o) {
-    o->glide_coef = bkv_glide_coef(o->params[BK_PULSE_OSC_GLIDE], o->sample_rate);
+    o->glide_coef = voice_glide_coef(o->params[BK_PULSE_OSC_GLIDE], o->sample_rate);
     o->detune_mult = pow(2.0, (double)o->params[BK_PULSE_OSC_DETUNE] / 1200.0);
-    o->bend_mult = bkv_semitones(o->params[BK_PULSE_OSC_BEND]);
+    o->bend_mult = voice_semitones(o->params[BK_PULSE_OSC_BEND]);
 }
 
 bk_status bk_pulse_osc_init(bk_pulse_osc *o, float sample_rate) {
@@ -71,7 +71,7 @@ void bk_pulse_osc_note_on(bk_pulse_osc *o, float frequency, float velocity) {
 }
 
 float bk_pulse_osc_tick(bk_pulse_osc *o) {
-    o->freq = bkv_glide(o->freq, o->params[BK_PULSE_OSC_FREQUENCY], o->glide_coef);
+    o->freq = voice_glide(o->freq, o->params[BK_PULSE_OSC_FREQUENCY], o->glide_coef);
 
     double dt = o->freq * o->detune_mult * o->bend_mult / o->sample_rate;
     if (dt > 0.5) dt = 0.5;

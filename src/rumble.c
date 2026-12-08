@@ -19,7 +19,7 @@
  */
 #include <string.h>
 
-#include "reverbs_shared.h"
+#include "dsp_delay.h"
 #include "bekkr/rumble.h"
 
 static const int k_comb_len[BK_RUMBLE_COMBS] = { 1693, 2017, 2399, 2837 };
@@ -63,7 +63,7 @@ static void update_derived(bk_rumble *rb) {
     double sr = rb->sample_rate;
     double decay_s = rb->params[BK_RUMBLE_DECAY];
     for (int i = 0; i < BK_RUMBLE_COMBS; i++)
-        rb->fb[i] = pow(0.001, (double)rb->len[i] / (decay_s * sr));
+        rb->fb[i] = pow(0.001, (double)rb->comb[i].len / (decay_s * sr));
     rb->lp_coef = bk_onepole_hz(rb->params[BK_RUMBLE_TONE], sr);
     rb->drive = 1.0 + (double)rb->params[BK_RUMBLE_DRIVE] * 3.0;
     double shape = rb->params[BK_RUMBLE_DUCK_SHAPE];
@@ -79,8 +79,9 @@ bk_status bk_rumble_init(bk_rumble *rb, float sample_rate, void *memory, size_t 
 
     bk_arena arena = { (unsigned char *)memory, memory_size };
     for (int i = 0; i < BK_RUMBLE_COMBS; i++) {
-        rb->len[i] = bk_scale_len(k_comb_len[i], sample_rate);
-        rb->buf[i] = (float *)bk_arena_take(&arena, (size_t)rb->len[i] * sizeof(float));
+        int len = bk_scale_len(k_comb_len[i], sample_rate);
+        dsp_line_init(&rb->comb[i], (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)),
+                      len);
     }
     rb->hp_pole = pow(HP_POLE_REF, BK_REF_RATE / (double)sample_rate);
     rb->att_coef = bk_onepole_tau(ATTACK_S, sample_rate);
@@ -93,8 +94,7 @@ bk_status bk_rumble_init(bk_rumble *rb, float sample_rate, void *memory, size_t 
 
 void bk_rumble_reset(bk_rumble *rb) {
     for (int i = 0; i < BK_RUMBLE_COMBS; i++) {
-        memset(rb->buf[i], 0, (size_t)rb->len[i] * sizeof(float));
-        rb->pos[i] = 0;
+        dsp_line_clear(&rb->comb[i]);
         rb->lp[i] = 0.0;
     }
     rb->hp_x = rb->hp_y = 0.0;
@@ -118,13 +118,10 @@ float bk_rumble_tick(bk_rumble *rb, float input) {
 
     double sum = 0.0;
     for (int i = 0; i < BK_RUMBLE_COMBS; i++) {
-        int p = rb->pos[i];
-        double delayed = (double)rb->buf[i][p];
+        double delayed = dsp_line_front(&rb->comb[i]);
         rb->lp[i] += rb->lp_coef * (delayed - rb->lp[i]);
         double fbv = tanh(rb->lp[i] * rb->fb[i] * drive) / drive;
-        rb->buf[i][p] = (float)(in + fbv);
-        if (++p >= rb->len[i]) p = 0;
-        rb->pos[i] = p;
+        dsp_line_push(&rb->comb[i], in + fbv);
         sum += rb->lp[i];
     }
     double wet = sum / (double)BK_RUMBLE_COMBS;

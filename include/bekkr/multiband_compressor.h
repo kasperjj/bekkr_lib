@@ -58,11 +58,10 @@ typedef struct bk_multiband_compressor {
     double sample_rate;
     /* derived */
     double atk_coef, rel_coef;
-    /* crossover coefficients b0 b1 b2 a1 a2, filter order:
-     * 0 = LP @ 2 kHz, 1 = HP @ 2 kHz, 2 = LP @ 200 Hz, 3 = HP @ 200 Hz */
-    double xo[4][5];
-    /* runtime state: [filter][biquad][channel][x1 x2 y1 y2] */
-    double xo_state[4][2][2][4];
+    /* Linkwitz-Riley crossovers [2 kHz, 200 Hz][low, high][coef] */
+    double xo[2][2][5];
+    /* runtime state: [crossover][channel][section][2] */
+    double xo_state[2][2][4][2];
     double env[3];
     double gr_db[3];
 } bk_multiband_compressor;

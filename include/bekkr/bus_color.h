@@ -73,11 +73,11 @@ typedef struct bk_bus_color {
     float  params[BK_BUS_COLOR_NUM_PARAMS];
     double sample_rate;
     /* derived from the preset */
-    double eq_b[2][3][3], eq_a[2][3][2];   /* [ch][band] */
+    double eq_c[2][3][5];                  /* biquads [ch][band] */
     double thr_db, makeup_db;              /* compressor */
     double comp_atk[BK_BUS_COLOR_NUM_PRESETS], comp_rel[BK_BUS_COLOR_NUM_PRESETS];
     /* derived from tone */
-    double tilt_b[2][3], tilt_a[2][2];     /* [low, high] */
+    double tilt_c[2][5];                   /* biquads [low, high] */
     /* fixed at init */
     double lp[5];                          /* oversampler decimation lowpass */
     double dc_pole, sc_hp_a;
@@ -86,8 +86,8 @@ typedef struct bk_bus_color {
     float *conv[2];
     int    conv_len;
     /* state */
-    double eq_s1[2][3], eq_s2[2][3];
-    double tilt_s1[2][2], tilt_s2[2][2];
+    double eq_s[2][3][2];                  /* [ch][band] */
+    double tilt_s[2][2][2];                /* [ch][low, high] */
     double os_hist[2][3], os_lp[2][2];
     double dc_x[2], dc_y[2];
     double sc_x[2], sc_y[2];

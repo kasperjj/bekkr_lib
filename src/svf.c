@@ -10,7 +10,7 @@
  */
 #include <string.h>
 
-#include "filters_shared.h"
+#include "dsp_filter.h"
 #include "bekkr/svf.h"
 
 static const char *const k_modes[] = { "lowpass", "highpass", "bandpass", "notch" };
@@ -34,8 +34,8 @@ static const bk_param_info k_params[BK_SVF_NUM_PARAMS] = {
 
 static void update_derived(bk_svf *f) {
     double q = 0.5 + (double)f->params[BK_SVF_RESONANCE] * 19.5;
-    double g = flt_svf_g(f->params[BK_SVF_CUTOFF], f->sample_rate, 0.49);
-    flt_svf_make(f->coef, g, 1.0 / q);
+    double g = dsp_svf_g(f->params[BK_SVF_CUTOFF], f->sample_rate, 0.49);
+    dsp_svf_make(f->coef, g, 1.0 / q);
     f->drive = pow(10.0, (double)f->params[BK_SVF_DRIVE] / 20.0);
     f->mode = (int)f->params[BK_SVF_MODE];
 }
@@ -68,8 +68,8 @@ float bk_svf_tick(bk_svf *f, float input) {
     double in = (double)input;
     if (f->drive > 1.0) in = tanh(in * f->drive) / f->drive;
     double v1, v2;
-    flt_svf_tick(f->coef, f->ic, in, &v1, &v2);
-    const double k = f->coef[FLT_SVF_K];
+    dsp_svf_tick(f->coef, f->ic, in, &v1, &v2);
+    const double k = f->coef[DSP_SVF_K];
     double out;
     switch (f->mode) {
     default:

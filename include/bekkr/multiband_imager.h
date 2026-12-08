@@ -44,18 +44,13 @@ typedef enum bk_multiband_imager_param {
     BK_MULTIBAND_IMAGER_NUM_PARAMS
 } bk_multiband_imager_param;
 
-/* Biquad coefficients. Private. */
-typedef struct bk_multiband_imager_biquad {
-    double b0, b1, b2, a1, a2;
-} bk_multiband_imager_biquad;
-
 typedef struct bk_multiband_imager {
     float  params[BK_MULTIBAND_IMAGER_NUM_PARAMS];
     double sample_rate;
-    /* derived: LP/HP at 2 kHz, LP/HP at 200 Hz */
-    bk_multiband_imager_biquad coef[4];
-    /* state: [filter][section][channel][x1 x2 y1 y2] */
-    double state[4][2][2][4];
+    /* derived: Linkwitz-Riley crossovers [2 kHz, 200 Hz][low, high][coef] */
+    double xo[2][2][5];
+    /* state: [crossover][channel][section][2] */
+    double state[2][2][4][2];
 } bk_multiband_imager;
 
 bk_status bk_multiband_imager_init(bk_multiband_imager *m, float sample_rate);

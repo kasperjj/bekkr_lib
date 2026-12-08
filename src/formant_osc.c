@@ -12,7 +12,7 @@
  */
 #include <string.h>
 
-#include "voices_shared.h"
+#include "voice_common.h"
 #include "bekkr/formant_osc.h"
 
 /* Approximate sung-vowel formants F1, F2, F3 in Hz. */
@@ -57,7 +57,7 @@ static void update_derived(bk_formant_osc *f) {
         f->g[k] = tan(BK_PI * hz / sr);
     }
     f->inv_q = 1.0 / (5.0 + (double)f->params[BK_FORMANT_OSC_RESONANCE] * 25.0);
-    f->bend_mult = bkv_semitones(f->params[BK_FORMANT_OSC_BEND]);
+    f->bend_mult = voice_semitones(f->params[BK_FORMANT_OSC_BEND]);
 }
 
 bk_status bk_formant_osc_init(bk_formant_osc *f, float sample_rate) {

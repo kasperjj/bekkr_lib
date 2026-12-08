@@ -19,6 +19,10 @@
  * The pitch is fixed at note_on. There is no note_off: the string rings
  * until it decays or is plucked again.
  *
+ * The pluck noise comes from a per-instance generator that restarts
+ * from its seed on every reset (bk_plucked_string_seed), so renders are
+ * repeatable and differently seeded voices pluck differently.
+ *
  * Memory: the delay line lives in memory you provide; ask
  * bk_plucked_string_memory_size() (16 KB at 44.1 kHz, enough for notes
  * down to about 11 Hz).
@@ -55,9 +59,7 @@ typedef enum bk_plucked_string_param {
     BK_PLUCKED_STRING_NUM_PARAMS
 } bk_plucked_string_param;
 
-/* The delay loop shared by the string and pipe models. Private. */
-#ifndef BK_STRING_LOOP_DEFINED
-#define BK_STRING_LOOP_DEFINED
+/* The Karplus–Strong delay loop. Private. */
 typedef struct bk_string_loop {
     float *buf;
     int    cap;      /* buffer length */
@@ -67,7 +69,6 @@ typedef struct bk_string_loop {
     double lp;       /* damping lowpass state */
     double ap_x, ap_y;
 } bk_string_loop;
-#endif
 
 typedef struct bk_plucked_string {
     float  params[BK_PLUCKED_STRING_NUM_PARAMS];
@@ -76,7 +77,7 @@ typedef struct bk_plucked_string {
     double loop_gain, damp_coef, smooth_coef;
     /* state */
     bk_string_loop loop;
-    uint32_t rng;
+    uint32_t seed, rng;
     double note_freq;      /* 0 = no note yet */
     double velocity;
     int    pending;        /* pluck on the next tick */
@@ -85,8 +86,12 @@ typedef struct bk_plucked_string {
 size_t bk_plucked_string_memory_size(float sample_rate);
 bk_status bk_plucked_string_init(bk_plucked_string *s, float sample_rate,
                                  void *memory, size_t memory_size);
-/* Silence the string and re-seed the noise generator. */
+/* Silence the string and restart the pluck noise from the seed. */
 void  bk_plucked_string_reset(bk_plucked_string *s);
+/* Seed the pluck noise (0 = default). The sequence restarts from it now
+ * and on every reset, so renders are repeatable; different seeds give
+ * each voice of a polyphonic patch its own pluck. */
+void  bk_plucked_string_seed(bk_plucked_string *s, uint32_t seed);
 void  bk_plucked_string_set_param(bk_plucked_string *s, int param, float value);
 float bk_plucked_string_get_param(const bk_plucked_string *s, int param);
 /* Pluck at `frequency` Hz; `velocity` 0 .. 1 scales the pluck. The

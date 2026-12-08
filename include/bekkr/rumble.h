@@ -62,9 +62,7 @@ typedef struct bk_rumble {
     double lp_coef, drive, hp_pole;
     double att_coef, rel_coef, curve_exp;
     /* combs */
-    float *buf[BK_RUMBLE_COMBS];
-    int    len[BK_RUMBLE_COMBS];
-    int    pos[BK_RUMBLE_COMBS];
+    bk_delay_line comb[BK_RUMBLE_COMBS];
     /* state */
     double lp[BK_RUMBLE_COMBS];
     double hp_x, hp_y;

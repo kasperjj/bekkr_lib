@@ -15,7 +15,7 @@
  */
 #include <string.h>
 
-#include "internal.h"
+#include "dsp_delay.h"
 #include "bekkr/swell_echo.h"
 
 #define BUF_LEN_REF 88200
@@ -79,11 +79,12 @@ bk_status bk_swell_echo_init(bk_swell_echo *s, float sample_rate, void *memory,
     s->sample_rate = sample_rate;
 
     bk_arena arena = { (unsigned char *)memory, memory_size };
-    s->line.len = bk_scale_len(BUF_LEN_REF, sample_rate);
-    s->line.buf = (float *)bk_arena_take(&arena, (size_t)s->line.len * sizeof(float));
+    int len = bk_scale_len(BUF_LEN_REF, sample_rate);
+    dsp_line_init(&s->line, (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)), len);
     for (int i = 0; i < 3; i++) {
-        s->ap[i].len = bk_scale_len(k_ap_len[i], sample_rate);
-        s->ap[i].buf = (float *)bk_arena_take(&arena, (size_t)s->ap[i].len * sizeof(float));
+        len = bk_scale_len(k_ap_len[i], sample_rate);
+        dsp_line_init(&s->ap[i], (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)),
+                      len);
     }
     s->rel = bk_onepole_rescale(0.005, sample_rate);
     s->damp = bk_onepole_rescale(0.3, sample_rate);
@@ -95,12 +96,8 @@ bk_status bk_swell_echo_init(bk_swell_echo *s, float sample_rate, void *memory,
 }
 
 void bk_swell_echo_reset(bk_swell_echo *s) {
-    memset(s->line.buf, 0, (size_t)s->line.len * sizeof(float));
-    s->line.pos = 0;
-    for (int i = 0; i < 3; i++) {
-        memset(s->ap[i].buf, 0, (size_t)s->ap[i].len * sizeof(float));
-        s->ap[i].pos = 0;
-    }
+    dsp_line_clear(&s->line);
+    for (int i = 0; i < 3; i++) dsp_line_clear(&s->ap[i]);
     s->damp_state = 0.0;
     s->env = 0.0;
 }
@@ -116,30 +113,17 @@ float bk_swell_echo_get_param(const bk_swell_echo *s, int param) {
     return s->params[param];
 }
 
-/* Schroeder allpass whose delay is the full buffer length. */
-static inline double line_ap(bk_swell_echo_line *ln, double in, double g) {
-    double v = (double)ln->buf[ln->pos];
-    double w = in + g * v;
-    ln->buf[ln->pos] = (float)w;
-    if (++ln->pos >= ln->len) ln->pos = 0;
-    return -g * w + v;
-}
-
 float bk_swell_echo_tick(bk_swell_echo *s, float input) {
-    bk_swell_echo_line *ln = &s->line;
-    int read = ln->pos - s->delay;
-    if (read < 0) read += ln->len;
-    double x = (double)ln->buf[read];
+    double x = dsp_line_tap(&s->line, s->delay);
 
-    x = line_ap(&s->ap[0], x, s->diff_g);
-    x = line_ap(&s->ap[1], x, s->diff_g * 0.85);
-    x = line_ap(&s->ap[2], x, s->diff_g * 0.7);
+    x = dsp_line_ap(&s->ap[0], x, s->diff_g);
+    x = dsp_line_ap(&s->ap[1], x, s->diff_g * 0.85);
+    x = dsp_line_ap(&s->ap[2], x, s->diff_g * 0.7);
 
     x = (tanh(x * s->drive + s->bias) - s->s_tb) / s->fuzz_norm;
 
     s->damp_state += s->damp * (x - s->damp_state);
-    ln->buf[ln->pos] = (float)((double)input + s->damp_state * s->fb);
-    if (++ln->pos >= ln->len) ln->pos = 0;
+    dsp_line_push(&s->line, (double)input + s->damp_state * s->fb);
 
     /* Bloom: the wet gain may not exceed env/|x|, so a sudden echo is
      * held back until the slow envelope rises to meet it. */

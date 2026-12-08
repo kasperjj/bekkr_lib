@@ -94,7 +94,7 @@ bk_unit_free(u);
 
 | Category | Units |
 |---|---|
-| oscillator | [`additive`](docs/units.md#additive), [`formant_osc`](docs/units.md#formant_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`sub_osc`](docs/units.md#sub_osc), [`supersaw`](docs/units.md#supersaw) |
+| oscillator | [`additive`](docs/units.md#additive), [`formant_osc`](docs/units.md#formant_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`sub_osc`](docs/units.md#sub_osc), [`saw_stack`](docs/units.md#saw_stack) |
 | voice | [`blown_pipe`](docs/units.md#blown_pipe), [`bowed_string`](docs/units.md#bowed_string), [`fm_voice`](docs/units.md#fm_voice), [`plucked_string`](docs/units.md#plucked_string) |
 | drum | [`clap`](docs/units.md#clap), [`hat`](docs/units.md#hat), [`kick`](docs/units.md#kick), [`rim`](docs/units.md#rim), [`snare`](docs/units.md#snare) |
 | filter | [`comb_resonator`](docs/units.md#comb_resonator), [`dj_filter`](docs/units.md#dj_filter), [`filter_bank`](docs/units.md#filter_bank), [`formant_filter`](docs/units.md#formant_filter), [`ladder`](docs/units.md#ladder), [`lowpass_gate`](docs/units.md#lowpass_gate), [`svf`](docs/units.md#svf), [`vocoder`](docs/units.md#vocoder) |
@@ -136,15 +136,21 @@ in `docs/units.md` and its header.
 - D. Giannoulis, M. Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design—A Tutorial and Analysis", *J. Audio Eng. Soc.* 60(6), 2012. (compressors, `dynamic_eq`)
 - A. Huovilainen, "Non-linear digital implementation of the Moog ladder filter", *Proc. DAFx-04*, 2004. (`ladder`)
 - ITU-R Recommendation BS.1770-4, "Algorithms to measure audio programme loudness and true-peak audio level", 2015. (`maximizer` loudness meter)
+- P. R. Cook, *Real Sound Synthesis for Interactive Applications*, A K Peters, 2002. (`blown_pipe`)
+- N. H. Fletcher and T. D. Rossing, *The Physics of Musical Instruments*, 2nd ed., Springer, 1998. (`blown_pipe`)
 - D. A. Jaffe and J. O. Smith, "Extensions of the Karplus-Strong plucked-string algorithm", *Computer Music Journal* 7(2), 1983. (string and pipe models)
 - J.-M. Jot and A. Chaigne, "Digital delay networks for designing artificial reverberators", 90th AES Convention, 1991. (`hall`, `room`)
 - K. Karplus and A. Strong, "Digital synthesis of plucked-string and drum timbres", *Computer Music Journal* 7(2), 1983. (`plucked_string`, `comb_resonator`)
 - P. Kellet, pink noise filter ("economy" version), music-dsp source code archive. (`noise`)
 - S. H. Linkwitz, "Active Crossover Networks for Noncoincident Drivers", *J. Audio Eng. Soc.* 24(1), 1976. (multiband units)
 - R. Orban, "A rational technique for synthesizing pseudo-stereo from monophonic sources", *J. Audio Eng. Soc.* 18, 1970. (`stereo_spread`)
+- G. Marsaglia, "Xorshift RNGs", *J. Statistical Software* 8(14), 2003. (random generator)
+- M. E. McIntyre, R. T. Schumacher and J. Woodhouse, "On the oscillations of musical instruments", *J. Acoust. Soc. Am.* 74(5), 1983. (`bowed_string`)
 - M. R. Schroeder, "Natural Sounding Artificial Reverberation", *J. Audio Eng. Soc.* 10(3), 1962. (diffusers, comb reverbs)
 - M. R. Schroeder, "An artificial stereophonic effect obtained from a single audio signal", *J. Audio Eng. Soc.* 6, 1958. (`stereo_spread`)
 - A. Simper, "Solving the continuous SVF equations using trapezoidal integration and equivalent currents", technical paper. (drum filters, `air_exciter`)
+- J. O. Smith, "Efficient simulation of the reed-bore and bow-string mechanisms", *Proc. ICMC*, 1986. (`bowed_string`)
+- J. O. Smith, "Physical modeling using digital waveguides", *Computer Music Journal* 16(4), 1992. (`bowed_string`, `blown_pipe`)
 - V. Välimäki and A. Huovilainen, "Antialiasing oscillators in subtractive synthesis", *IEEE Signal Processing Magazine* 24(2), 2007. (polyBLEP oscillators)
 - V. Zavalishin, *The Art of VA Filter Design*, 2012. (state-variable filters)
 

@@ -10,7 +10,7 @@
  */
 #include <string.h>
 
-#include "filters_shared.h"
+#include "dsp_filter.h"
 #include "bekkr/parametric_eq.h"
 
 static const bk_param_info k_params[BK_PARAMETRIC_EQ_NUM_PARAMS] = {
@@ -29,7 +29,7 @@ static const bk_param_info k_params[BK_PARAMETRIC_EQ_NUM_PARAMS] = {
 };
 
 static void make_coefs(double coef[3][5], const float *params, double sr) {
-    flt_eq3_make(coef, params[BK_PARAMETRIC_EQ_LOW], params[BK_PARAMETRIC_EQ_MID],
+    dsp_eq3_make(coef, params[BK_PARAMETRIC_EQ_LOW], params[BK_PARAMETRIC_EQ_MID],
                 params[BK_PARAMETRIC_EQ_HIGH], params[BK_PARAMETRIC_EQ_MID_FREQUENCY], sr);
 }
 
@@ -60,7 +60,7 @@ float bk_parametric_eq_get_param(const bk_parametric_eq *e, int param) {
 }
 
 float bk_parametric_eq_tick(bk_parametric_eq *e, float in) {
-    return (float)flt_eq3_tick((const double (*)[5])e->coef, e->state, (double)in);
+    return (float)dsp_eq3_tick((const double (*)[5])e->coef, e->state, (double)in);
 }
 
 void bk_parametric_eq_process(bk_parametric_eq *e, const float *in, float *out, int frames) {
@@ -95,8 +95,8 @@ float bk_parametric_eq_stereo_get_param(const bk_parametric_eq_stereo *e, int pa
 
 void bk_parametric_eq_stereo_tick(bk_parametric_eq_stereo *e, float *l, float *r) {
     const double (*c)[5] = (const double (*)[5])e->coef;
-    *l = (float)flt_eq3_tick(c, e->state[0], (double)*l);
-    *r = (float)flt_eq3_tick(c, e->state[1], (double)*r);
+    *l = (float)dsp_eq3_tick(c, e->state[0], (double)*l);
+    *r = (float)dsp_eq3_tick(c, e->state[1], (double)*r);
 }
 
 void bk_parametric_eq_stereo_process(bk_parametric_eq_stereo *e,

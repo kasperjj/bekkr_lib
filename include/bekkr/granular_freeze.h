@@ -82,7 +82,8 @@ bk_status bk_granular_freeze_init(bk_granular_freeze *f, float sample_rate, void
                                   size_t memory_size);
 /* Clears the buffer and releases any freeze. */
 void  bk_granular_freeze_reset(bk_granular_freeze *f);
-/* Seed the grain randomness (default 1) and restart its sequence. */
+/* Seed the grain randomness: the sequence restarts from `seed` now and
+ * at every reset. 0 selects the default seed. */
 void  bk_granular_freeze_seed(bk_granular_freeze *f, uint32_t seed);
 void  bk_granular_freeze_set_param(bk_granular_freeze *f, int param, float value);
 float bk_granular_freeze_get_param(const bk_granular_freeze *f, int param);

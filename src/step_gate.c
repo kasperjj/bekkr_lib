@@ -12,10 +12,11 @@
  */
 #include <string.h>
 
-#include "dynamics_shared.h"
+#include "internal.h"
+#include "dsp_tempo.h"
 #include "bekkr/step_gate.h"
 
-static const char *const k_division_choices[] = BK_DYN_DIVISION_LABELS;
+static const char *const k_division_choices[] = DSP_DIVISION_LABELS;
 
 #define STEP_PARAM(n, on) \
     { "step" #n, "Step " #n, "", \
@@ -31,7 +32,7 @@ static const bk_param_info k_params[BK_STEP_GATE_NUM_PARAMS] = {
       BK_PARAM_INT, BK_CURVE_LINEAR, 1.0f, 8.0f, 8.0f, 0, NULL },
     { "division", "Division", "",
       "Length of each step, from a whole bar down to a sixteenth.",
-      BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 9.0f, 8.0f, BK_DYN_NUM_DIVISIONS,
+      BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 9.0f, 8.0f, DSP_NUM_DIVISIONS,
       k_division_choices },
     { "fade", "Fade", "s",
       "Edge softness: short gives a hard, clicky chop; long turns the "
@@ -44,7 +45,7 @@ static const bk_param_info k_params[BK_STEP_GATE_NUM_PARAMS] = {
 };
 
 static void update_derived(bk_step_gate *g) {
-    g->step_beats = bk_dyn_division_beats((int)g->params[BK_STEP_GATE_DIVISION]);
+    g->step_beats = dsp_division_beats((int)g->params[BK_STEP_GATE_DIVISION]);
     g->beat_inc = (double)g->params[BK_STEP_GATE_TEMPO] / 60.0 / g->sample_rate;
     g->coef = bk_onepole_tau((double)g->params[BK_STEP_GATE_FADE], g->sample_rate);
     g->length = (int)g->params[BK_STEP_GATE_LENGTH];

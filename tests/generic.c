@@ -136,7 +136,7 @@ static void check_stability(const bk_unit_class *cls, void *u, float sr) {
 
 /* Effects must fall silent after reset when fed silence. */
 static void check_reset(const bk_unit_class *cls, void *u) {
-    if (cls->num_inputs == 0) return;
+    if (cls->num_inputs == 0 || (cls->flags & BK_UNIT_SELF_NOISE)) return;
     io_bufs b = io_alloc(4096);
     for (int i = 0; i < cls->num_params; i++) cls->set_param(u, i, cls->params[i].def);
     for (int c = 0; c < 2; c++)
@@ -186,6 +186,44 @@ static void check_notes(const bk_unit_class *cls, void *u, float sr) {
     io_free(&b);
 }
 
+/* Same seed → identical output after reset; seeding is repeatable. */
+static void check_seed(const bk_unit_class *cls, void *u, float sr) {
+    if (!cls->seed) return;
+    io_bufs a = io_alloc((int)(sr / 2)), b = io_alloc((int)(sr / 2));
+    for (int i = 0; i < cls->num_params; i++) cls->set_param(u, i, cls->params[i].def);
+    for (int c = 0; c < 2; c++)
+        for (int i = 0; i < a.frames; i++) a.in[c][i] = b.in[c][i] = 0.5f * bk_test_noise();
+    io_bufs *runs[2] = { &a, &b };
+    for (int k = 0; k < 2; k++) {
+        cls->seed(u, 1234u);
+        cls->reset(u);
+        if (cls->note_on) cls->note_on(u, 220.0f, 1.0f);
+        run(cls, u, runs[k]);
+    }
+    int same = 1;
+    for (int c = 0; c < cls->num_outputs; c++)
+        if (memcmp(a.out[c], b.out[c], (size_t)a.frames * sizeof(float)) != 0) same = 0;
+    CHECK(same, "%s: same seed must give identical output", cls->id);
+
+    /* Seed 0 selects the default: matches a freshly initialized unit. */
+    void *fresh = bk_unit_new(cls, sr);
+    for (int i = 0; i < cls->num_params; i++) cls->set_param(fresh, i, cls->params[i].def);
+    cls->reset(fresh);
+    if (cls->note_on) cls->note_on(fresh, 220.0f, 1.0f);
+    run(cls, fresh, &a);
+    cls->seed(u, 0u);
+    cls->reset(u);
+    if (cls->note_on) cls->note_on(u, 220.0f, 1.0f);
+    run(cls, u, &b);
+    same = 1;
+    for (int c = 0; c < cls->num_outputs; c++)
+        if (memcmp(a.out[c], b.out[c], (size_t)a.frames * sizeof(float)) != 0) same = 0;
+    CHECK(same, "%s: seed 0 must select the default seed", cls->id);
+    bk_unit_free(fresh);
+    io_free(&a);
+    io_free(&b);
+}
+
 void bk_test_unit_class(const bk_unit_class *cls) {
     check_metadata(cls);
     for (int r = 0; r < NUM_RATES; r++) {
@@ -197,6 +235,7 @@ void bk_test_unit_class(const bk_unit_class *cls) {
         check_stability(cls, u, sr);
         check_reset(cls, u);
         check_notes(cls, u, sr);
+        check_seed(cls, u, sr);
         check_memory_errors(cls, sr);
         bk_unit_free(u);
     }

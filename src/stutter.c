@@ -13,7 +13,8 @@
  */
 #include <string.h>
 
-#include "buffer_shared.h"
+#include "internal.h"
+#include "dsp_delay.h"
 #include "bekkr/stutter.h"
 
 #define BUF_LEN_REF 88200.0   /* 2 s at 44.1 kHz */
@@ -90,7 +91,7 @@ static double read_chrono(const bk_stutter *s, double chrono) {
     double pos = (double)s->write + chrono;
     while (pos >= n) pos -= n;
     while (pos < 0.0) pos += n;
-    return bk_buf_read_linear(s->buf, s->buf_len, pos);
+    return dsp_ring_lerp(s->buf, s->buf_len, pos);
 }
 
 /* Playhead read with the slice-edge blend: within `xs` samples of either

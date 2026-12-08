@@ -4,21 +4,20 @@
  * Copyright (c) 2026 Kasper Jeppe Jeppesen. MIT License, see LICENSE.
  *
  * Original integer UI ranges (wobble, dust, mix 0..100) map to 0..1.
- * The original drew from the C library rand(); this port uses its own
- * xorshift32 generator, reduced to 31 bits and used with the same modulo
- * arithmetic, so the statistics are the same but the exact random
- * sequence differs. The dust default is 0 (originally 30%) so the unit
- * is silent on silence at its defaults.
+ * The original drew from the C library rand(); this port uses the shared
+ * per-instance generator (dsp_rng.h), reduced to 31 bits and used with
+ * the same modulo arithmetic, so the statistics are the same but the
+ * exact random sequence differs.
  */
 #include <string.h>
 
 #include "internal.h"
+#include "dsp_rng.h"
 #include "bekkr/wobble_dust.h"
 
 #define BUF_LEN_REF 2048   /* samples at 44.1 kHz; longest read is ~882 */
 #define BASE_DELAY  0.012  /* s */
 #define SWING       0.008  /* s, at full wobble */
-#define SEED        0x9E3779B9u
 
 static const bk_param_info k_params[BK_WOBBLE_DUST_NUM_PARAMS] = {
     { "wobble", "Wobble", "",
@@ -29,22 +28,12 @@ static const bk_param_info k_params[BK_WOBBLE_DUST_NUM_PARAMS] = {
       "Crackle: density and loudness of random clicks. Rises steeply, "
       "from the odd pop to a busy surface noise. Crackles even on "
       "silence.",
-      BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.0f, 0, NULL },
+      BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.3f, 0, NULL },
     { "mix", "Mix", "",
       "Dry/wet balance. Partial mixes against the steady dry signal "
       "also add a chorus-like shimmer.",
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.6f, 0, NULL },
 };
-
-/* 31-bit random integer, like rand() on most platforms. */
-static inline int next_rand(bk_wobble_dust *w) {
-    uint32_t x = w->rng;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    w->rng = x;
-    return (int)(x >> 1);
-}
 
 size_t bk_wobble_dust_memory_size(float sample_rate) {
     if (!(sample_rate > 0.0f)) return 0;
@@ -74,7 +63,12 @@ void bk_wobble_dust_reset(bk_wobble_dust *w) {
     w->walk = 0.0;
     w->target = 0.0;
     w->countdown = 0;
-    w->rng = SEED;
+    w->rng = dsp_rng_seed(w->seed);
+}
+
+void bk_wobble_dust_seed(bk_wobble_dust *w, uint32_t seed) {
+    w->seed = seed;
+    w->rng = dsp_rng_seed(seed);
 }
 
 void bk_wobble_dust_set_param(bk_wobble_dust *w, int param, float value) {
@@ -92,8 +86,8 @@ float bk_wobble_dust_tick(bk_wobble_dust *w, float input) {
 
     /* Random walk: a new target every 30..100 ms, approached slowly. */
     if (w->countdown <= 0) {
-        w->target = (double)((next_rand(w) % 2001) - 1000) / 1000.0;
-        int n = 1300 + next_rand(w) % 3000;   /* samples at 44.1 kHz */
+        w->target = (double)((dsp_rng_31(&w->rng) % 2001) - 1000) / 1000.0;
+        int n = 1300 + dsp_rng_31(&w->rng) % 3000;   /* samples at 44.1 kHz */
         w->countdown = (int)((double)n * w->sample_rate / BK_REF_RATE + 0.5);
     }
     w->countdown--;
@@ -110,8 +104,8 @@ float bk_wobble_dust_tick(bk_wobble_dust *w, float input) {
     double dust = w->params[BK_WOBBLE_DUST_DUST];
     if (dust > 0.0) {
         double prob = dust * dust * 0.003 * w->click_scale;
-        if ((double)(next_rand(w) % 100000) / 100000.0 < prob) {
-            double click = ((double)(next_rand(w) % 2001) - 1000.0) / 1000.0 * dust * 0.5;
+        if ((double)(dsp_rng_31(&w->rng) % 100000) / 100000.0 < prob) {
+            double click = ((double)(dsp_rng_31(&w->rng) % 2001) - 1000.0) / 1000.0 * dust * 0.5;
             wet += click;
         }
     }
@@ -134,6 +128,9 @@ static void  g_set(void *u, int p, float v) { bk_wobble_dust_set_param((bk_wobbl
 static float g_get(const void *u, int p) {
     return bk_wobble_dust_get_param((const bk_wobble_dust *)u, p);
 }
+static void  g_seed(void *u, uint32_t seed) {
+    bk_wobble_dust_seed((bk_wobble_dust *)u, seed);
+}
 static void  g_process(void *u, const float *const *in, float *const *out, int n) {
     bk_wobble_dust_process((bk_wobble_dust *)u, in[0], out[0], n);
 }
@@ -150,10 +147,12 @@ const bk_unit_class bk_wobble_dust_class = {
     .num_params = BK_WOBBLE_DUST_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_wobble_dust),
+    .flags = BK_UNIT_SELF_NOISE,
     .memory_size = bk_wobble_dust_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .seed = g_seed,
 };

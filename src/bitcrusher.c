@@ -17,7 +17,7 @@
 #include <string.h>
 
 #include "internal.h"
-#include "distortion_shared.h"
+#include "dsp_saturate.h"
 #include "bekkr/bitcrusher.h"
 
 static const bk_param_info k_params[BK_BITCRUSHER_NUM_PARAMS] = {
@@ -76,7 +76,7 @@ float bk_bitcrusher_get_param(const bk_bitcrusher *c, int param) {
 
 float bk_bitcrusher_tick(bk_bitcrusher *c, float input) {
     /* Sample-and-hold, then quantize the captured value. */
-    if (bk_hold_due(&c->hold_pos, c->hold_period)) {
+    if (dsp_hold_due(&c->hold_pos, c->hold_period)) {
         double driven = (double)input * c->drive;
         double q = round(driven * c->half_levels) / c->half_levels;
         if (q > 1.0)  q = 1.0;

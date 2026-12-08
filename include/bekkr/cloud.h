@@ -97,26 +97,20 @@ typedef enum bk_cloud_interval {
 
 /* One channel of the tank. Private. */
 typedef struct bk_cloud_channel {
-    float *pre;
-    int    pre_pos;
+    bk_delay_line pre;
     double in_hp_x, in_hp_y, in_lp;
-    float *ap[BK_CLOUD_MAX_STAGES];
-    int    ap_pos[BK_CLOUD_MAX_STAGES];
-    int    ap_len[BK_CLOUD_MAX_STAGES];
+    bk_delay_line ap[BK_CLOUD_MAX_STAGES];
+    int    ap_len[BK_CLOUD_MAX_STAGES];       /* base read distance, samples */
     double ap_lfo_phase[BK_CLOUD_MAX_STAGES];
     double ap_lfo_inc[BK_CLOUD_MAX_STAGES];
-    float *line[BK_CLOUD_MAX_LINES];
-    int    line_pos[BK_CLOUD_MAX_LINES];
+    bk_delay_line line[BK_CLOUD_MAX_LINES];
     double line_len[BK_CLOUD_MAX_LINES];  /* base read distance, samples */
     double line_lp[BK_CLOUD_MAX_LINES];
     double line_lfo_phase[BK_CLOUD_MAX_LINES];
     double line_lfo_inc[BK_CLOUD_MAX_LINES];
     double line_fb[BK_CLOUD_MAX_LINES];
-    float *lap[BK_CLOUD_MAX_LINES][2];
-    int    lap_pos[BK_CLOUD_MAX_LINES][2];
-    int    lap_len[BK_CLOUD_MAX_LINES][2];
-    float *shim;
-    int    shim_pos;
+    bk_delay_line lap[BK_CLOUD_MAX_LINES][2];  /* in-loop allpasses */
+    bk_delay_line shim;
     double shim_phase[2];
     double shim_lp, shim_hp_x, shim_hp_y, shim_ret;
 } bk_cloud_channel;

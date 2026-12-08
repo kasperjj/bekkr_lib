@@ -13,7 +13,7 @@
  */
 #include <string.h>
 
-#include "drums_shared.h"
+#include "drum_common.h"
 #include "bekkr/rim.h"
 
 #define DEFAULT_SEED 0x52490001u
@@ -73,8 +73,8 @@ float bk_rim_get_param(const bk_rim *r, int param) {
     return r->params[param];
 }
 
-void bk_rim_set_seed(bk_rim *r, uint32_t seed) {
-    r->seed = bk_drum_seed(seed);
+void bk_rim_seed(bk_rim *r, uint32_t seed) {
+    r->seed = seed ? seed : DEFAULT_SEED;
     r->rng = r->seed;
 }
 
@@ -123,6 +123,7 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     (void)in;
     bk_rim_process((bk_rim *)u, out[0], n);
 }
+static void  g_seed(void *u, uint32_t seed) { bk_rim_seed((bk_rim *)u, seed); }
 static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_rim_trigger((bk_rim *)u, vel);
@@ -147,4 +148,5 @@ const bk_unit_class bk_rim_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .seed = g_seed,
 };

@@ -14,7 +14,7 @@
  */
 #include <string.h>
 
-#include "voices_shared.h"
+#include "voice_common.h"
 #include "bekkr/additive.h"
 
 #define DB_PER_OCTAVE 6.020599913279624   /* 20·log10(2) */
@@ -56,7 +56,7 @@ static void update_derived(bk_additive *a) {
         for (int k = 0; k < count; k++) a->amps[k] *= inv;
     }
     a->count = count;
-    a->bend_mult = bkv_semitones(a->params[BK_ADDITIVE_BEND]);
+    a->bend_mult = voice_semitones(a->params[BK_ADDITIVE_BEND]);
 }
 
 bk_status bk_additive_init(bk_additive *a, float sample_rate) {

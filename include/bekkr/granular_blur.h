@@ -69,7 +69,8 @@ size_t bk_granular_blur_memory_size(float sample_rate);
 bk_status bk_granular_blur_init(bk_granular_blur *b, float sample_rate, void *memory,
                                 size_t memory_size);
 void  bk_granular_blur_reset(bk_granular_blur *b);
-/* Seed the grain randomness (default 1) and restart its sequence. */
+/* Seed the grain randomness: the sequence restarts from `seed` now and
+ * at every reset. 0 selects the default seed. */
 void  bk_granular_blur_seed(bk_granular_blur *b, uint32_t seed);
 void  bk_granular_blur_set_param(bk_granular_blur *b, int param, float value);
 float bk_granular_blur_get_param(const bk_granular_blur *b, int param);

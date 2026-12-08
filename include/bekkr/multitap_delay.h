@@ -69,8 +69,8 @@ typedef struct bk_multitap_delay_tap {
     double cur_len;      /* gliding delay, samples; 0 = not started */
     int    filter_on;
     int    is_lowpass;
-    double a1, a2, a3, k;   /* SVF coefficients */
-    double ic1, ic2;        /* SVF state */
+    double svf[4];          /* SVF coefficients */
+    double svf_s[2];        /* SVF state */
     double gain_l, gain_r;  /* equal-power pan */
 } bk_multitap_delay_tap;
 

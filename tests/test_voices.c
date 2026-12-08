@@ -6,7 +6,7 @@
  */
 #include "test.h"
 
-#include "bekkr/supersaw.h"
+#include "bekkr/saw_stack.h"
 #include "bekkr/sub_osc.h"
 #include "bekkr/pulse_osc.h"
 #include "bekkr/phase_distortion.h"
@@ -85,32 +85,32 @@ static double tone_power(const float *x, int n, double hz, double sr) {
 
 /* ── Per-unit checks ──────────────────────────────────────────────── */
 
-static void test_supersaw(void) {
-    bk_supersaw s;
-    CHECK(bk_supersaw_init(&s, SR) == BK_OK, "supersaw init");
+static void test_saw_stack(void) {
+    bk_saw_stack s;
+    CHECK(bk_saw_stack_init(&s, SR) == BK_OK, "saw_stack init");
     /* Mix 0 is a single saw at the note. */
-    bk_supersaw_set_param(&s, BK_SUPERSAW_MIX, 0.0f);
-    bk_supersaw_note_on(&s, 1000.0f, 1.0f);
-    bk_supersaw_reset(&s);
-    bk_supersaw_process(&s, g_buf, LEN);
+    bk_saw_stack_set_param(&s, BK_SAW_STACK_MIX, 0.0f);
+    bk_saw_stack_note_on(&s, 1000.0f, 1.0f);
+    bk_saw_stack_reset(&s);
+    bk_saw_stack_process(&s, g_buf, LEN);
     int zc = rising_zero_crossings(g_buf, LEN);
-    CHECK(abs(zc - 1000) <= 1, "supersaw centre pitch: %d cycles, want 1000", zc);
-    CHECK(fabs(peak(g_buf, LEN) - 0.25) < 0.02, "supersaw single saw peak %g", peak(g_buf, LEN));
+    CHECK(abs(zc - 1000) <= 1, "saw_stack centre pitch: %d cycles, want 1000", zc);
+    CHECK(fabs(peak(g_buf, LEN) - 0.25) < 0.02, "saw_stack single saw peak %g", peak(g_buf, LEN));
 
     /* Full mix without detune stays periodic; detune breaks that. */
-    bk_supersaw_set_param(&s, BK_SUPERSAW_MIX, 1.0f);
-    bk_supersaw_set_param(&s, BK_SUPERSAW_DETUNE, 0.0f);
-    bk_supersaw_note_on(&s, 480.0f, 1.0f);   /* period 100 samples */
-    bk_supersaw_reset(&s);
-    bk_supersaw_process(&s, g_buf, 4800);
+    bk_saw_stack_set_param(&s, BK_SAW_STACK_MIX, 1.0f);
+    bk_saw_stack_set_param(&s, BK_SAW_STACK_DETUNE, 0.0f);
+    bk_saw_stack_note_on(&s, 480.0f, 1.0f);   /* period 100 samples */
+    bk_saw_stack_reset(&s);
+    bk_saw_stack_process(&s, g_buf, 4800);
     double e0 = periodic_error(g_buf + 200, 4000, 100);
-    bk_supersaw_set_param(&s, BK_SUPERSAW_DETUNE, 75.0f);
-    bk_supersaw_reset(&s);
-    bk_supersaw_process(&s, g_buf, 4800);
+    bk_saw_stack_set_param(&s, BK_SAW_STACK_DETUNE, 75.0f);
+    bk_saw_stack_reset(&s);
+    bk_saw_stack_process(&s, g_buf, 4800);
     double e1 = periodic_error(g_buf + 200, 4000, 100);
-    CHECK(e0 < 0.01 && e1 > 0.1, "supersaw detune spread: %g vs %g", e0, e1);
+    CHECK(e0 < 0.01 && e1 > 0.1, "saw_stack detune spread: %g vs %g", e0, e1);
     double p = peak(g_buf, 4800);
-    CHECK(p > 0.5 && p < 1.5, "supersaw full stack peak %g", p);
+    CHECK(p > 0.5 && p < 1.5, "saw_stack full stack peak %g", p);
 }
 
 static void test_sub_osc(void) {
@@ -279,8 +279,11 @@ static void test_noise(void) {
         double xy = 0.0, xx = 0.0;
         for (int i = 1; i < LEN; i++) { xy += g_buf[i] * g_buf[i - 1]; xx += g_buf[i] * g_buf[i]; }
         r1[c] = xy / xx;
+        /* Pink's lowest corner (~16 Hz) lets a 1 s mean wander by about
+         * a tenth of the rms; white must be centred much tighter. */
         if (c != BK_NOISE_BROWN)
-            CHECK(fabs(mean(g_buf, LEN)) < 0.1 * rms(g_buf, LEN), "noise %d mean", c);
+            CHECK(fabs(mean(g_buf, LEN)) < (c ? 0.3 : 0.02) * rms(g_buf, LEN),
+                  "noise %d mean %g, rms %g", c, mean(g_buf, LEN), rms(g_buf, LEN));
         if (c == 0) {
             double want = 0.3 / sqrt(3.0);
             CHECK(fabs(rms(g_buf, LEN) - want) < 0.01, "white rms %g, want %g", rms(g_buf, LEN), want);
@@ -289,11 +292,21 @@ static void test_noise(void) {
     }
     CHECK(fabs(r1[0]) < 0.02 && r1[1] > 0.3 && r1[2] > r1[1], "noise colors: lag-1 r %g %g %g",
           r1[0], r1[1], r1[2]);
-    /* Reset reseeds: identical output. */
+    /* Reset restarts the sequence; seeds select different sequences. */
     bk_noise_reset(&n);
     float a = bk_noise_tick(&n);
     bk_noise_reset(&n);
     CHECK(bk_noise_tick(&n) == a, "noise reproducible after reset");
+    bk_noise_seed(&n, 77u);
+    bk_noise_reset(&n);
+    float b = bk_noise_tick(&n);
+    CHECK(b != a, "noise seed changes the sequence");
+    bk_noise_tick(&n);
+    bk_noise_reset(&n);
+    CHECK(bk_noise_tick(&n) == b, "noise reset restarts from the seed");
+    bk_noise_seed(&n, 0u);
+    bk_noise_reset(&n);
+    CHECK(bk_noise_tick(&n) == a, "noise seed 0 is the default seed");
     /* Pink keeps its loudness at other rates. */
     bk_noise n2;
     bk_noise_init(&n2, 96000.0f);
@@ -344,34 +357,204 @@ static void test_plucked_string(void) {
         tail[k] = rms(g_buf + 24000, 24000);
     }
     CHECK(tail[1] > 10.0 * tail[0], "pluck decay param: %g vs %g", tail[1], tail[0]);
+
+    /* Seeds give different plucks; reset replays the seeded one. */
+    float first[2];
+    for (int k = 0; k < 2; k++) {
+        bk_plucked_string_seed(&s, k ? 99u : 0u);
+        bk_plucked_string_note_on(&s, 220.0f, 1.0f);
+        first[k] = 0.0f;
+        for (int i = 0; i < 64; i++) first[k] += bk_plucked_string_tick(&s);
+    }
+    CHECK(first[0] != first[1], "pluck seed changes the excitation");
+    bk_plucked_string_reset(&s);
+    bk_plucked_string_note_on(&s, 220.0f, 1.0f);
+    float again = 0.0f;
+    for (int i = 0; i < 64; i++) again += bk_plucked_string_tick(&s);
+    CHECK(again == first[1], "pluck reset restarts from the seed");
     free(mem);
+}
+
+/* ── Sustained physical models: held-note behaviour ───────────────────
+ *
+ * Every pitch × param corner: an 8 s held note must stay finite, within
+ * ±1.2, free of DC drift, still sounding at 4 s, at the played pitch
+ * (not an octave up), and fall silent within 0.75 s of note_off. */
+
+#define HELD_S    8.0
+#define RELEASE_S 1.5
+
+/* Normalised autocorrelation at a fractional lag. */
+static double corr_at(const float *x, int n, double lag) {
+    int l = (int)lag;
+    double f = lag - l, xy = 0.0, xx = 0.0, yy = 0.0;
+    for (int i = 0; i + l + 1 < n; i++) {
+        double y = x[i + l] * (1.0 - f) + x[i + l + 1] * f;
+        xy += x[i] * y;
+        xx += (double)x[i] * x[i];
+        yy += y * y;
+    }
+    return xy / sqrt(xx * yy + 1e-30);
+}
+
+/* Period in samples near `expect` (±25 %), refined by a parabola. */
+static double measure_period(const float *x, int n, double expect) {
+    int lo = (int)(expect * 0.8), hi = (int)(expect * 1.25) + 1;
+    if (lo < 2) lo = 2;
+    int best = lo;
+    double r_best = -2.0;
+    for (int lag = lo; lag <= hi; lag++) {
+        double r = corr_at(x, n, lag);
+        if (r > r_best) { r_best = r; best = lag; }
+    }
+    double a = corr_at(x, n, best - 1), b = r_best, c = corr_at(x, n, best + 1);
+    double d = a - 2.0 * b + c;
+    return d < 0.0 ? best + 0.5 * (a - c) / d : best;
+}
+
+static void check_held_note(const bk_unit_class *cls, float sr, float hz, float vel,
+                            const float *params, int np) {
+    void *u = bk_unit_new(cls, sr);
+    for (int i = 0; i < np; i++) cls->set_param(u, i, params[i]);
+    int held = (int)(HELD_S * sr), rel = (int)(RELEASE_S * sr);
+    float *g_long = (float *)malloc((size_t)(held + rel) * sizeof(float));
+    float *out[1] = { g_long };
+    cls->note_on(u, hz, vel);
+    cls->process(u, NULL, out, held);
+    cls->note_off(u);
+    out[0] = g_long + held;
+    cls->process(u, NULL, out, rel);
+
+    char what[96];
+    snprintf(what, sizeof what, "%s %.0f Hz @%.0f p=%.2g,%.2g,%.2g", cls->id, hz, sr,
+             params[0], params[1], params[2]);
+    int finite = 1;
+    for (int i = 0; i < held + rel; i++) if (!isfinite(g_long[i])) finite = 0;
+    CHECK(finite, "%s: not finite", what);
+    if (!finite) { free(g_long); bk_unit_free(u); return; }
+    double pk = peak(g_long, held);
+    CHECK(pk <= 1.2, "%s: peak %g", what, pk);
+    double m = mean(g_long + (int)(0.5 * sr), held - (int)(0.5 * sr));
+    CHECK(fabs(m) < 0.01, "%s: mean %g", what, m);
+    const float *at4 = g_long + (int)(3.5 * sr);
+    double level = rms(at4, (int)sr);
+    CHECK(level > 0.03, "%s: silent at 4 s (rms %g)", what, level);
+    int win = (int)(0.1 * sr);
+    double period = sr / hz;
+    double got = measure_period(at4, win, period);
+    double cents = 1200.0 * log2(period / got);
+    CHECK(fabs(cents) < 20.0, "%s: pitch off by %.0f cents", what, cents);
+    double octave = corr_at(at4, win, 0.5 * period);
+    CHECK(octave < 0.8, "%s: sounds an octave up (r %g)", what, octave);
+    double after = peak(g_long + held + (int)(0.75 * sr), rel - (int)(0.75 * sr));
+    CHECK(after < 1e-3, "%s: still sounding after note_off (%g)", what, after);
+    free(g_long);
+    bk_unit_free(u);
+}
+
+/* Default, then every min/max corner of the first three params (with
+ * `lo0` in place of param 0's minimum where 0 means "silent"). */
+static void check_held_corners(const bk_unit_class *cls, float sr, float lo0) {
+    static const float pitches[] = { 41.2f, 110.0f, 440.0f, 1000.0f, 2000.0f };
+    float p[4];
+    for (int k = 0; k < 5; k++) {
+        for (int c = -1; c < 8; c++) {
+            for (int i = 0; i < cls->num_params; i++) p[i] = cls->params[i].def;
+            if (c >= 0)
+                for (int i = 0; i < 3; i++)
+                    p[i] = (c >> i) & 1 ? cls->params[i].max
+                                        : (i == 0 ? lo0 : cls->params[i].min);
+            check_held_note(cls, sr, pitches[k], 1.0f, p, cls->num_params);
+        }
+    }
+}
+
+/* Power of the k-th harmonic over the fundamental, in dB. The pitch is
+ * measured first (near `hz`) so the bins land on the partials. */
+static double harmonic_db(const float *x, int n, double hz, int k, double sr) {
+    double f0 = sr / measure_period(x, 4800, sr / hz);
+    return 10.0 * log10(tone_power(x, n, f0 * k, sr) / tone_power(x, n, f0, sr) + 1e-20);
+}
+
+/* Render a held note at 220 Hz (period ≈ 218.2 samples) after 2 s. */
+static void render_220(const bk_unit_class *cls, void *u, float vel) {
+    float *out[1] = { g_buf };
+    cls->reset(u);
+    cls->note_on(u, 220.0f, vel);
+    for (int k = 0; k < 2; k++) cls->process(u, NULL, out, LEN);
 }
 
 static void test_bowed_string(void) {
     size_t size;
     void *mem = voice_mem(bk_bowed_string_memory_size, SR, &size);
     bk_bowed_string s;
+    CHECK(bk_bowed_string_init(&s, SR, NULL, size) == BK_ERR_ARGUMENT, "bow NULL memory");
+    CHECK(bk_bowed_string_init(&s, SR, mem, size - 1) == BK_ERR_MEMORY_SIZE, "bow small memory");
     CHECK(bk_bowed_string_init(&s, SR, mem, size) == BK_OK, "bow init");
-    bk_bowed_string_note_on(&s, 220.0f, 1.0f);
-    bk_bowed_string_process(&s, g_buf, LEN);
-    /* Sustains while held. */
-    double held = rms(g_buf + 38400, 9600);
-    CHECK(held > 0.05, "bow sustains: %g", held);
-    int lag = best_lag(g_buf + 24000, 9600, 150, 300);
-    CHECK(abs(lag - 218) <= 2, "bow pitch: lag %d, want 218", lag);
-    /* Rings out after note_off (damped, so it is quick to test). */
-    bk_bowed_string_set_param(&s, BK_BOWED_STRING_DAMPING, 0.8f);
-    bk_bowed_string_note_off(&s);
-    for (int k = 0; k < 3; k++) bk_bowed_string_process(&s, g_buf, LEN);
-    double after = rms(g_buf + 38400, 9600);
-    CHECK(after < 0.5 * held, "bow rings out: %g -> %g", held, after);
+    bk_bowed_string_process(&s, g_buf, 480);
+    CHECK(peak(g_buf, 480) == 0.0, "bow silent before a note");
+
+    check_held_corners(&bk_bowed_string_class, SR, 0.0f);
+    check_held_corners(&bk_bowed_string_class, 44100.0f, 0.0f);
+    /* A few spot checks at the extreme rates. */
+    float def[4] = { 0.5f, 0.3f, 0.3f, 0.0f };
+    check_held_note(&bk_bowed_string_class, 22050.0f, 1000.0f, 1.0f, def, 4);
+    check_held_note(&bk_bowed_string_class, 96000.0f, 41.2f, 1.0f, def, 4);
+    check_held_note(&bk_bowed_string_class, 96000.0f, 2000.0f, 1.0f, def, 4);
+
+    const bk_unit_class *cls = &bk_bowed_string_class;
+    void *u = bk_unit_new(cls, SR);
+    /* Velocity is bow speed: level scales, tone does not. */
+    render_220(cls, u, 1.0f);
+    double loud = rms(g_buf, LEN), h3_loud = harmonic_db(g_buf, LEN, 220.0, 3, SR);
+    render_220(cls, u, 0.5f);
+    double soft = rms(g_buf, LEN), h3_soft = harmonic_db(g_buf, LEN, 220.0, 3, SR);
+    CHECK(fabs(soft / loud - 0.5) < 0.1, "bow velocity scales level: %g vs %g", soft, loud);
+    CHECK(fabs(h3_soft - h3_loud) < 3.0, "bow velocity keeps the tone: %g vs %g dB",
+          h3_soft, h3_loud);
+    /* Position: at the bridge a bright, saw-like spectrum; mid-string
+     * the even harmonics drop out. */
+    double h2[2];
+    for (int k = 0; k < 2; k++) {
+        cls->set_param(u, BK_BOWED_STRING_POSITION, k ? 1.0f : 0.0f);
+        render_220(cls, u, 1.0f);
+        h2[k] = harmonic_db(g_buf, LEN, 220.0, 2, SR);
+    }
+    CHECK(h2[0] > -12.0 && h2[1] < h2[0] - 12.0, "bow position: h2 %g dB vs %g dB", h2[0], h2[1]);
+    cls->set_param(u, BK_BOWED_STRING_POSITION, 0.3f);
+    /* Pressure brings out the upper partials. */
+    double h5[2];
+    for (int k = 0; k < 2; k++) {
+        cls->set_param(u, BK_BOWED_STRING_PRESSURE, k ? 1.0f : 0.0f);
+        render_220(cls, u, 1.0f);
+        h5[k] = harmonic_db(g_buf, LEN, 220.0, 5, SR);
+    }
+    CHECK(h5[1] > h5[0] + 6.0, "bow pressure brightens: h5 %g vs %g dB", h5[1], h5[0]);
+    cls->set_param(u, BK_BOWED_STRING_PRESSURE, 0.5f);
+    /* Damping darkens. */
+    double h4[2];
+    for (int k = 0; k < 2; k++) {
+        cls->set_param(u, BK_BOWED_STRING_DAMPING, k ? 1.0f : 0.0f);
+        render_220(cls, u, 1.0f);
+        h4[k] = harmonic_db(g_buf, LEN, 220.0, 4, SR);
+    }
+    CHECK(h4[1] < h4[0] - 3.0, "bow damping darkens: h4 %g vs %g dB", h4[1], h4[0]);
+    cls->set_param(u, BK_BOWED_STRING_DAMPING, 0.3f);
     /* Bend +12 st halves the period. */
-    bk_bowed_string_set_param(&s, BK_BOWED_STRING_DAMPING, 0.3f);
-    bk_bowed_string_set_param(&s, BK_BOWED_STRING_BEND, 12.0f);
-    bk_bowed_string_note_on(&s, 220.0f, 1.0f);
-    bk_bowed_string_process(&s, g_buf, LEN);
-    lag = best_lag(g_buf + 24000, 9600, 80, 150);
-    CHECK(abs(lag - 109) <= 2, "bow bend: lag %d, want 109", lag);
+    cls->set_param(u, BK_BOWED_STRING_BEND, 12.0f);
+    render_220(cls, u, 1.0f);
+    double per = measure_period(g_buf, 4800, 109.1);
+    CHECK(fabs(per - 109.1) < 1.0, "bow bend: period %g, want 109.1", per);
+    cls->set_param(u, BK_BOWED_STRING_BEND, 0.0f);
+    /* Legato: a new note while bowing glides straight to the new pitch. */
+    render_220(cls, u, 1.0f);
+    cls->note_on(u, 330.0f, 1.0f);
+    float *out[1] = { g_buf };
+    cls->process(u, NULL, out, LEN);
+    per = measure_period(g_buf + 24000, 4800, SR / 330.0);
+    CHECK(fabs(per - SR / 330.0) < 1.0, "bow legato pitch: period %g", per);
+    CHECK(rms(g_buf, 4800) > 0.05, "bow legato keeps sounding");
+    bk_unit_free(u);
     free(mem);
 }
 
@@ -379,35 +562,76 @@ static void test_blown_pipe(void) {
     size_t size;
     void *mem = voice_mem(bk_blown_pipe_memory_size, SR, &size);
     bk_blown_pipe p;
+    CHECK(bk_blown_pipe_init(&p, SR, NULL, size) == BK_ERR_ARGUMENT, "blown NULL memory");
+    CHECK(bk_blown_pipe_init(&p, SR, mem, size - 1) == BK_ERR_MEMORY_SIZE, "blown small memory");
     CHECK(bk_blown_pipe_init(&p, SR, mem, size) == BK_OK, "blown init");
-    bk_blown_pipe_note_on(&p, 220.0f, 1.0f);
-    bk_blown_pipe_process(&p, g_buf, 9600);
-    double held = rms(g_buf + 4800, 4800);
-    CHECK(held > 0.01, "blown sounds while held: %g", held);
-    int lag = best_lag(g_buf + 4800, 4800, 150, 300);
-    CHECK(abs(lag - 218) <= 3, "blown pitch: lag %d, want 218", lag);
-    /* No breath, no sound: breath 0 stays silent... */
-    bk_blown_pipe_set_param(&p, BK_BLOWN_PIPE_BREATH, 0.0f);
-    bk_blown_pipe_note_on(&p, 220.0f, 1.0f);
-    bk_blown_pipe_process(&p, g_buf, 4800);
-    CHECK(peak(g_buf, 4800) == 0.0, "blown breath 0 is silent");
-    /* ...and note_off stops the breath: the tube rings down. */
-    bk_blown_pipe_set_param(&p, BK_BLOWN_PIPE_BREATH, 0.6f);
-    bk_blown_pipe_set_param(&p, BK_BLOWN_PIPE_DAMPING, 0.8f);
-    bk_blown_pipe_note_on(&p, 220.0f, 1.0f);
-    bk_blown_pipe_process(&p, g_buf, 9600);
-    bk_blown_pipe_note_off(&p);
-    bk_blown_pipe_process(&p, g_buf, LEN);
-    double start = rms(g_buf, 960);
-    for (int k = 0; k < 2; k++) bk_blown_pipe_process(&p, g_buf, LEN);
-    double tail = rms(g_buf + 38400, 9600);
-    CHECK(tail < 0.5 * start, "blown rings down after note_off: %g -> %g", start, tail);
+    bk_blown_pipe_process(&p, g_buf, 480);
+    CHECK(peak(g_buf, 480) == 0.0, "blown silent before a note");
+
+    /* Breath 0 is silent; the corners use the softest audible breath. */
+    check_held_corners(&bk_blown_pipe_class, SR, 0.15f);
+    check_held_corners(&bk_blown_pipe_class, 44100.0f, 0.15f);
+    float def[3] = { 0.6f, 0.4f, 0.3f };
+    check_held_note(&bk_blown_pipe_class, 22050.0f, 1000.0f, 1.0f, def, 3);
+    check_held_note(&bk_blown_pipe_class, 96000.0f, 41.2f, 1.0f, def, 3);
+    check_held_note(&bk_blown_pipe_class, 96000.0f, 2000.0f, 1.0f, def, 3);
+
+    const bk_unit_class *cls = &bk_blown_pipe_class;
+    void *u = bk_unit_new(cls, SR);
+    cls->set_param(u, BK_BLOWN_PIPE_BREATH, 0.0f);
+    render_220(cls, u, 1.0f);
+    CHECK(peak(g_buf, LEN) == 0.0, "blown breath 0 is silent");
+    /* Breath (and velocity) set the level. */
+    double lvl[2];
+    for (int k = 0; k < 2; k++) {
+        cls->set_param(u, BK_BLOWN_PIPE_BREATH, k ? 1.0f : 0.3f);
+        render_220(cls, u, 1.0f);
+        lvl[k] = rms(g_buf, LEN);
+    }
+    CHECK(lvl[1] > 2.5 * lvl[0], "blown breath sets level: %g vs %g", lvl[1], lvl[0]);
+    cls->set_param(u, BK_BLOWN_PIPE_BREATH, 0.6f);
+    render_220(cls, u, 0.5f);
+    double half = rms(g_buf, LEN);
+    render_220(cls, u, 1.0f);
+    CHECK(fabs(half / rms(g_buf, LEN) - 0.5) < 0.1, "blown velocity scales breath");
+    /* Embouchure: an off-centre jet (low) gives even harmonics, a
+     * centred one (high) a hollow, odd-harmonic tone. */
+    double h2[2];
+    for (int k = 0; k < 2; k++) {
+        cls->set_param(u, BK_BLOWN_PIPE_EMBOUCHURE, k ? 1.0f : 0.0f);
+        render_220(cls, u, 1.0f);
+        h2[k] = harmonic_db(g_buf, LEN, 220.0, 2, SR);
+    }
+    CHECK(h2[0] > -30.0 && h2[1] < h2[0] - 20.0, "blown embouchure: h2 %g vs %g dB",
+          h2[0], h2[1]);
+    cls->set_param(u, BK_BLOWN_PIPE_EMBOUCHURE, 0.4f);
+    /* Damping darkens. */
+    double h3[2];
+    for (int k = 0; k < 2; k++) {
+        cls->set_param(u, BK_BLOWN_PIPE_DAMPING, k ? 1.0f : 0.0f);
+        render_220(cls, u, 1.0f);
+        h3[k] = harmonic_db(g_buf, LEN, 220.0, 3, SR);
+    }
+    CHECK(h3[1] < h3[0] - 3.0, "blown damping darkens: h3 %g vs %g dB", h3[1], h3[0]);
+    cls->set_param(u, BK_BLOWN_PIPE_DAMPING, 0.3f);
+    /* Seeds: same seed, same breath noise; different seed, different. */
+    cls->seed(u, 5u);
+    render_220(cls, u, 1.0f);
+    float a = g_buf[LEN - 1];
+    cls->seed(u, 6u);
+    render_220(cls, u, 1.0f);
+    CHECK(g_buf[LEN - 1] != a, "blown seed changes the breath noise");
+    cls->seed(u, 5u);
+    render_220(cls, u, 1.0f);
+    CHECK(g_buf[LEN - 1] == a, "blown seed is repeatable");
+    cls->seed(u, 0u);
+    bk_unit_free(u);
     free(mem);
 }
 
 void test_voices(void) {
     const bk_unit_class *classes[] = {
-        &bk_supersaw_class, &bk_sub_osc_class, &bk_pulse_osc_class,
+        &bk_saw_stack_class, &bk_sub_osc_class, &bk_pulse_osc_class,
         &bk_phase_distortion_class, &bk_fm_voice_class, &bk_additive_class,
         &bk_formant_osc_class, &bk_noise_class, &bk_plucked_string_class,
         &bk_bowed_string_class, &bk_blown_pipe_class,
@@ -415,7 +639,7 @@ void test_voices(void) {
     for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); i++)
         bk_test_unit_class(classes[i]);
 
-    test_supersaw();
+    test_saw_stack();
     test_sub_osc();
     test_pulse_osc();
     test_phase_distortion();

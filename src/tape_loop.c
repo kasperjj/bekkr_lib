@@ -11,7 +11,8 @@
  */
 #include <string.h>
 
-#include "buffer_shared.h"
+#include "internal.h"
+#include "dsp_delay.h"
 #include "bekkr/tape_loop.h"
 
 #define BUF_LEN_REF 88200.0   /* 2 s at 44.1 kHz */
@@ -111,7 +112,7 @@ float bk_tape_loop_tick(bk_tape_loop *t, float input) {
     double abs_pos = t1_abs + t->play;
     while (abs_pos >= dn) abs_pos -= dn;
     while (abs_pos < 0.0) abs_pos += dn;
-    double wet = bk_buf_read_linear(t->buf, n, abs_pos);
+    double wet = dsp_ring_lerp(t->buf, n, abs_pos);
 
     /* Biased tanh, blended in by drive: transparent at 0. */
     double drive_n = t->params[BK_TAPE_LOOP_DRIVE];

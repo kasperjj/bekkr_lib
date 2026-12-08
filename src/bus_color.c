@@ -23,7 +23,8 @@
 #include <string.h>
 
 #include "internal.h"
-#include "distortion_shared.h"
+#include "dsp_saturate.h"
+#include "dynamics_common.h"
 #include "bekkr/bus_color.h"
 
 static const char *const k_preset_choices[] = {
@@ -52,10 +53,8 @@ static const bk_param_info k_params[BK_BUS_COLOR_NUM_PARAMS] = {
 
 /* ── Presets ──────────────────────────────────────────────────────── */
 
-enum { BQ_PEAK = 0, BQ_LOW_SHELF = 1, BQ_HIGH_SHELF = 2 };
-
 typedef struct {
-    int    type;
+    dsp_biquad_kind type;
     double f0, q, gain_db;
     double tol;   /* left channel corner × (1 + tol), right × (1 − tol) */
 } band_def;
@@ -74,77 +73,39 @@ typedef struct {
 static const preset_def k_presets[BK_BUS_COLOR_NUM_PRESETS] = {
     /* Velvet: slight transformer low bump, gentle top rolloff, mild
      * even-harmonic saturation, very subtle compression. */
-    { { { BQ_LOW_SHELF,  120.0,   0.7,  1.5,  0.012 },
-        { BQ_PEAK,       800.0,   1.0,  0.5, -0.012 },
-        { BQ_HIGH_SHELF, 12000.0, 0.7, -1.0,  0.012 } },
+    { { { DSP_BQ_LOW_SHELF,  120.0,   0.7,  1.5,  0.012 },
+        { DSP_BQ_PEAK,       800.0,   1.0,  0.5, -0.012 },
+        { DSP_BQ_HIGH_SHELF, 12000.0, 0.7, -1.0,  0.012 } },
       1.5, 0.05, { 1.006, 0.994 }, 0.6, 2.5, 0.001, 0.10, 32 },
     /* Felt: strong low "head bump", pronounced rolloff above ~8 kHz,
      * magnetic-style compression and saturation. */
-    { { { BQ_LOW_SHELF,  80.0,   0.8,  3.0,  0.020 },
-        { BQ_PEAK,       2000.0, 1.2,  0.5, -0.020 },
-        { BQ_HIGH_SHELF, 8000.0, 0.7, -4.0,  0.020 } },
+    { { { DSP_BQ_LOW_SHELF,  80.0,   0.8,  3.0,  0.020 },
+        { DSP_BQ_PEAK,       2000.0, 1.2,  0.5, -0.020 },
+        { DSP_BQ_HIGH_SHELF, 8000.0, 0.7, -4.0,  0.020 } },
       2.5, 0.08, { 1.012, 0.988 }, 0.5, 3.0, 0.0005, 0.15, 128 },
     /* Lacquer: low rumble bump, broad air lift, rolloff above 14 kHz,
      * gentle tracking-limited compression. */
-    { { { BQ_LOW_SHELF,  50.0,    0.7,  2.0,  0.025 },
-        { BQ_PEAK,       11000.0, 1.0,  1.0, -0.025 },
-        { BQ_HIGH_SHELF, 14000.0, 0.7, -3.0,  0.025 } },
+    { { { DSP_BQ_LOW_SHELF,  50.0,    0.7,  2.0,  0.025 },
+        { DSP_BQ_PEAK,       11000.0, 1.0,  1.0, -0.025 },
+        { DSP_BQ_HIGH_SHELF, 14000.0, 0.7, -3.0,  0.025 } },
       1.5, 0.04, { 1.008, 0.992 }, 0.6, 2.0, 0.001, 0.20, 256 },
     /* Bronze: bigger low body, low-mid weight, more even harmonics,
      * slower compression. */
-    { { { BQ_LOW_SHELF,  90.0,    0.7,  2.5,  0.018 },
-        { BQ_PEAK,       280.0,   1.0,  1.5, -0.018 },
-        { BQ_HIGH_SHELF, 11000.0, 0.7, -1.5,  0.018 } },
+    { { { DSP_BQ_LOW_SHELF,  90.0,    0.7,  2.5,  0.018 },
+        { DSP_BQ_PEAK,       280.0,   1.0,  1.5, -0.018 },
+        { DSP_BQ_HIGH_SHELF, 11000.0, 0.7, -1.5,  0.018 } },
       2.2, 0.07, { 1.010, 0.990 }, 0.55, 3.0, 0.002, 0.18, 64 },
     /* Linen: near-neutral, a touch of air, effectively no saturation. */
-    { { { BQ_LOW_SHELF,  30.0,    0.7,  0.0,  0.004 },
-        { BQ_PEAK,       5000.0,  1.5, -0.3, -0.004 },
-        { BQ_HIGH_SHELF, 12000.0, 0.7,  1.0,  0.004 } },
+    { { { DSP_BQ_LOW_SHELF,  30.0,    0.7,  0.0,  0.004 },
+        { DSP_BQ_PEAK,       5000.0,  1.5, -0.3, -0.004 },
+        { DSP_BQ_HIGH_SHELF, 12000.0, 0.7,  1.0,  0.004 } },
       1.0, 0.0, { 1.002, 0.998 }, 0.7, 1.5, 0.002, 0.10, 16 },
     /* Slate: low trim, 2 kHz presence, faster compression. */
-    { { { BQ_LOW_SHELF,  60.0,   0.7, -1.0,  0.008 },
-        { BQ_PEAK,       2000.0, 1.2,  2.0, -0.008 },
-        { BQ_HIGH_SHELF, 8000.0, 0.7,  0.5,  0.008 } },
+    { { { DSP_BQ_LOW_SHELF,  60.0,   0.7, -1.0,  0.008 },
+        { DSP_BQ_PEAK,       2000.0, 1.2,  2.0, -0.008 },
+        { DSP_BQ_HIGH_SHELF, 8000.0, 0.7,  0.5,  0.008 } },
       1.8, 0.06, { 1.005, 0.995 }, 0.5, 4.0, 0.0005, 0.08, 32 },
 };
-
-/* RBJ cookbook biquad (peak, low shelf, high shelf), normalized. */
-static void compute_biquad(int type, double f0, double q, double gain_db,
-                           double sr, double b[3], double a[2]) {
-    if (f0 > 0.45 * sr) f0 = 0.45 * sr;
-    double A = pow(10.0, gain_db / 40.0);
-    double omega = 2.0 * BK_PI * f0 / sr;
-    double sn = sin(omega), cs = cos(omega);
-    double alpha = sn / (2.0 * q);
-    double a0 = 1.0;
-
-    if (type == BQ_PEAK) {
-        double aA = alpha * A;
-        double aoA = alpha / A;
-        b[0] = 1.0 + aA;  b[1] = -2.0 * cs;  b[2] = 1.0 - aA;
-        a0   = 1.0 + aoA; a[0] = -2.0 * cs;  a[1] = 1.0 - aoA;
-    } else {
-        double beta = 2.0 * sqrt(A) * alpha;
-        double Ap = A + 1.0, Am = A - 1.0;
-        if (type == BQ_LOW_SHELF) {
-            b[0] = A * (Ap - Am*cs + beta);
-            b[1] = 2.0*A * (Am - Ap*cs);
-            b[2] = A * (Ap - Am*cs - beta);
-            a0   = Ap + Am*cs + beta;
-            a[0] = -2.0 * (Am + Ap*cs);
-            a[1] = Ap + Am*cs - beta;
-        } else {
-            b[0] = A * (Ap + Am*cs + beta);
-            b[1] = -2.0*A * (Am + Ap*cs);
-            b[2] = A * (Ap + Am*cs - beta);
-            a0   = Ap - Am*cs + beta;
-            a[0] = 2.0 * (Am - Ap*cs);
-            a[1] = Ap - Am*cs - beta;
-        }
-    }
-    b[0] /= a0; b[1] /= a0; b[2] /= a0;
-    a[0] /= a0; a[1] /= a0;
-}
 
 /* ── Impulse responses ────────────────────────────────────────────── */
 
@@ -255,14 +216,21 @@ size_t bk_bus_color_memory_size(float sample_rate) {
     return total;
 }
 
+/* RBJ biquad with the corner kept below 0.45 × the sample rate. */
+static void band_make(double c[DSP_BQ_NCOEF], dsp_biquad_kind kind, double f0, double q,
+                      double gain_db, double sr) {
+    if (f0 > 0.45 * sr) f0 = 0.45 * sr;
+    dsp_biquad_make(c, kind, f0, q, gain_db, sr);
+}
+
 static void update_preset(bk_bus_color *c) {
     const preset_def *p = &k_presets[(int)c->params[BK_BUS_COLOR_PRESET]];
     for (int b = 0; b < 3; b++) {
         const band_def *d = &p->bands[b];
-        compute_biquad(d->type, d->f0 * (1.0 + d->tol), d->q, d->gain_db,
-                       c->sample_rate, c->eq_b[0][b], c->eq_a[0][b]);
-        compute_biquad(d->type, d->f0 * (1.0 - d->tol), d->q, d->gain_db,
-                       c->sample_rate, c->eq_b[1][b], c->eq_a[1][b]);
+        band_make(c->eq_c[0][b], d->type, d->f0 * (1.0 + d->tol), d->q, d->gain_db,
+                  c->sample_rate);
+        band_make(c->eq_c[1][b], d->type, d->f0 * (1.0 - d->tol), d->q, d->gain_db,
+                  c->sample_rate);
     }
     c->thr_db = 20.0 * log10(p->comp_threshold);
     c->makeup_db = 0.4 * (-c->thr_db) * (1.0 - 1.0 / p->comp_ratio);
@@ -270,10 +238,8 @@ static void update_preset(bk_bus_color *c) {
 
 static void update_tone(bk_bus_color *c) {
     double tone_db = (double)c->params[BK_BUS_COLOR_TONE];
-    compute_biquad(BQ_LOW_SHELF, 250.0, 0.7, -tone_db, c->sample_rate,
-                   c->tilt_b[0], c->tilt_a[0]);
-    compute_biquad(BQ_HIGH_SHELF, 2500.0, 0.7, tone_db, c->sample_rate,
-                   c->tilt_b[1], c->tilt_a[1]);
+    band_make(c->tilt_c[0], DSP_BQ_LOW_SHELF, 250.0, 0.7, -tone_db, c->sample_rate);
+    band_make(c->tilt_c[1], DSP_BQ_HIGH_SHELF, 2500.0, 0.7, tone_db, c->sample_rate);
 }
 
 bk_status bk_bus_color_init(bk_bus_color *c, float sample_rate, void *memory, size_t memory_size) {
@@ -297,7 +263,7 @@ bk_status bk_bus_color_init(bk_bus_color *c, float sample_rate, void *memory, si
     for (int ch = 0; ch < 2; ch++)
         c->conv[ch] = (float *)bk_arena_take(&arena, (size_t)c->conv_len * sizeof(float));
 
-    bk_os_tanh_coef(c->lp, sr);
+    dsp_os_tanh_coef(c->lp, sr);
     c->dc_pole = pow(0.99886, BK_REF_RATE / sr);
     /* Sidechain highpass at ~100 Hz: bass shouldn't pump the mix. */
     c->sc_hp_a = 1.0 / (1.0 + 2.0 * BK_PI * 100.0 / sr);
@@ -310,10 +276,8 @@ bk_status bk_bus_color_init(bk_bus_color *c, float sample_rate, void *memory, si
 }
 
 void bk_bus_color_reset(bk_bus_color *c) {
-    memset(c->eq_s1, 0, sizeof(c->eq_s1));
-    memset(c->eq_s2, 0, sizeof(c->eq_s2));
-    memset(c->tilt_s1, 0, sizeof(c->tilt_s1));
-    memset(c->tilt_s2, 0, sizeof(c->tilt_s2));
+    memset(c->eq_s, 0, sizeof(c->eq_s));
+    memset(c->tilt_s, 0, sizeof(c->tilt_s));
     memset(c->os_hist, 0, sizeof(c->os_hist));
     memset(c->os_lp, 0, sizeof(c->os_lp));
     memset(c->dc_x, 0, sizeof(c->dc_x));
@@ -358,19 +322,12 @@ void bk_bus_color_tick(bk_bus_color *c, float *l, float *r) {
         double x = dry_in[ch];
 
         /* 1. Three-band EQ, per-channel coefficients. */
-        for (int b = 0; b < 3; b++) {
-            double v1 = c->eq_s1[ch][b];
-            double v2 = c->eq_s2[ch][b];
-            double y = c->eq_b[ch][b][0] * x + v1;
-            c->eq_s1[ch][b] = c->eq_b[ch][b][1] * x - c->eq_a[ch][b][0] * y + v2;
-            c->eq_s2[ch][b] = c->eq_b[ch][b][2] * x - c->eq_a[ch][b][1] * y;
-            x = y;
-        }
+        for (int b = 0; b < 3; b++) x = dsp_biquad_tick(c->eq_c[ch][b], c->eq_s[ch][b], x);
 
         /* 2. 2× oversampled saturation, small-signal unity. */
         double g = (1.0 + drive * pre->sat_drive_base * 4.0) * pre->drive_tol[ch];
         double inorm = 1.0 / (g * (1.0 - tb * tb));
-        x = bk_os_tanh(c->lp, c->os_hist[ch], c->os_lp[ch], x, g, bias, tb, inorm);
+        x = dsp_os_tanh(c->lp, c->os_hist[ch], c->os_lp[ch], x, g, bias, tb, inorm);
 
         /* 3. DC blocker: the bias rectifies program into a wandering
          * offset; keep it out of the detector and the speakers. */
@@ -395,16 +352,8 @@ void bk_bus_color_tick(bk_bus_color *c, float *l, float *r) {
     if (pk > env) env += c->comp_atk[preset] * (pk - env);
     else          env += c->comp_rel[preset] * (pk - env);
     c->comp_env = env;
-    double gr_db = 0.0;
-    double over = 20.0 * log10(env + 1e-9) - c->thr_db;
-    const double knee = 6.0;
-    double slope = 1.0 - 1.0 / pre->comp_ratio;
-    if (over >= knee * 0.5) {
-        gr_db = slope * over;
-    } else if (over > -knee * 0.5) {
-        double t = over + knee * 0.5;
-        gr_db = slope * t * t / (2.0 * knee);
-    }
+    double gr_db = bk_dyn_knee_gr_db(20.0 * log10(env + 1e-9), c->thr_db, pre->comp_ratio,
+                                     6.0);
     double cgain = pow(10.0, (c->makeup_db - gr_db) / 20.0);
 
     const float *ir = c->ir[preset];
@@ -426,14 +375,7 @@ void bk_bus_color_tick(bk_bus_color *c, float *l, float *r) {
         x = conv_y;
 
         /* 6. Tilt: low shelf then high shelf. */
-        for (int b = 0; b < 2; b++) {
-            double v1 = c->tilt_s1[ch][b];
-            double v2 = c->tilt_s2[ch][b];
-            double y = c->tilt_b[b][0] * x + v1;
-            c->tilt_s1[ch][b] = c->tilt_b[b][1] * x - c->tilt_a[b][0] * y + v2;
-            c->tilt_s2[ch][b] = c->tilt_b[b][2] * x - c->tilt_a[b][1] * y;
-            x = y;
-        }
+        for (int b = 0; b < 2; b++) x = dsp_biquad_tick(c->tilt_c[b], c->tilt_s[ch][b], x);
 
         /* 7. Mix against dry delayed by the oversampler's one sample. */
         double dry = c->dry_z[ch];

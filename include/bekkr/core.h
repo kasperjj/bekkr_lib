@@ -27,6 +27,11 @@
  *   bk_<name>_tick(...)           process one sample.
  *   bk_<name>_process(...)        process a block. Input and output
  *                                 buffers may be the same (in-place).
+ *   bk_<name>_seed(u, seed)       only for units with randomness: set the
+ *                                 seed. The random sequence restarts from
+ *                                 it now and on every reset, so renders
+ *                                 are repeatable. 0 selects the unit's
+ *                                 default seed.
  *   bk_<name>_class               self-description: name, params with
  *                                 ranges/units/descriptions, channel
  *                                 counts, plus a generic function table.
@@ -43,6 +48,7 @@
 #define BEKKR_CORE_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -90,6 +96,23 @@ typedef struct bk_param_info {
     const char *const *choices;
 } bk_param_info;
 
+/* ── Building blocks embedded in unit structs ─────────────────────── */
+
+/* A circular delay line over host-provided memory. Declared here only so
+ * unit structs can embed it; like every unit field, treat it as
+ * private. */
+typedef struct bk_delay_line {
+    float *buf;
+    int    len;   /* samples */
+    int    pos;   /* next write position */
+} bk_delay_line;
+
+/* ── Unit flags ───────────────────────────────────────────────────── */
+
+/* The unit makes sound of its own even when its input is silent (e.g.
+ * crackle, hiss), so "silence in, silence out" does not hold. */
+#define BK_UNIT_SELF_NOISE 0x1u
+
 /* ── Unit class: self-description + generic interface ─────────────────
  *
  * Every unit exposes a `const bk_unit_class bk_<name>_class`. Hosts that
@@ -117,6 +140,7 @@ typedef struct bk_unit_class {
     int num_params;
     const bk_param_info *params;
     size_t state_size;        /* sizeof(bk_<name>) */
+    unsigned flags;           /* BK_UNIT_* flags */
 
     /* Bytes of external memory needed at `sample_rate`; NULL when the
      * unit needs none. Units with a user-sized buffer (e.g. delay) report
@@ -133,6 +157,10 @@ typedef struct bk_unit_class {
      * frequency and fires. `velocity` is 0 .. 1. */
     void  (*note_on)(void *unit, float frequency, float velocity);
     void  (*note_off)(void *unit);
+
+    /* Optional; NULL when the unit uses no randomness. See
+     * bk_<name>_seed above. */
+    void  (*seed)(void *unit, uint32_t seed);
 } bk_unit_class;
 
 /* ── Registry ─────────────────────────────────────────────────────── */

@@ -11,7 +11,7 @@
  */
 #include <string.h>
 
-#include "drums_shared.h"
+#include "drum_common.h"
 #include "bekkr/kick.h"
 
 static const bk_param_info k_params[BK_KICK_NUM_PARAMS] = {

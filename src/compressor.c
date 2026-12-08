@@ -11,7 +11,7 @@
  */
 #include <string.h>
 
-#include "internal.h"
+#include "dynamics_common.h"
 #include "bekkr/compressor.h"
 
 #define KNEE_DB 6.0
@@ -76,16 +76,8 @@ float bk_compressor_tick(bk_compressor *c, float input) {
     c->env += coef * (abs_in - c->env);
 
     /* Soft-knee gain reduction in dB. */
-    double env_db = 20.0 * log10(c->env + 1e-9);
-    double over = env_db - c->thr_db;
-    double slope = 1.0 - 1.0 / c->ratio;
-    double gr_db = 0.0;
-    if (over >= KNEE_DB * 0.5) {
-        gr_db = slope * over;
-    } else if (over > -KNEE_DB * 0.5) {
-        double t = over + KNEE_DB * 0.5;
-        gr_db = slope * t * t / (2.0 * KNEE_DB);
-    }
+    double gr_db = bk_dyn_knee_gr_db(20.0 * log10(c->env + 1e-9), c->thr_db, c->ratio,
+                                     KNEE_DB);
 
     double gain = pow(10.0, (c->makeup_db - gr_db) / 20.0);
     return (float)((double)input * gain);

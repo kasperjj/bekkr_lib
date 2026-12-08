@@ -75,7 +75,8 @@ size_t bk_granular_scrub_memory_size(float sample_rate);
 bk_status bk_granular_scrub_init(bk_granular_scrub *s, float sample_rate, void *memory,
                                  size_t memory_size);
 void  bk_granular_scrub_reset(bk_granular_scrub *s);
-/* Seed the scatter randomness (default 1) and restart its sequence. */
+/* Seed the scatter randomness: the sequence restarts from `seed` now and
+ * at every reset. 0 selects the default seed. */
 void  bk_granular_scrub_seed(bk_granular_scrub *s, uint32_t seed);
 void  bk_granular_scrub_set_param(bk_granular_scrub *s, int param, float value);
 float bk_granular_scrub_get_param(const bk_granular_scrub *s, int param);

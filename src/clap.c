@@ -16,7 +16,8 @@
  */
 #include <string.h>
 
-#include "drums_shared.h"
+#include "drum_common.h"
+#include "dsp_filter.h"
 #include "bekkr/clap.h"
 
 #define DEFAULT_SEED 0x434C0001u
@@ -69,7 +70,7 @@ void bk_clap_reset(bk_clap *c) {
     c->samples_since = 0;
     c->velocity = 0.0;
     c->burst_env = c->tail_env = 0.0;
-    c->ic1 = c->ic2 = 0.0;
+    c->svf[0] = c->svf[1] = 0.0;
     c->rng = c->seed;
 }
 
@@ -84,8 +85,8 @@ float bk_clap_get_param(const bk_clap *c, int param) {
     return c->params[param];
 }
 
-void bk_clap_set_seed(bk_clap *c, uint32_t seed) {
-    c->seed = bk_drum_seed(seed);
+void bk_clap_seed(bk_clap *c, uint32_t seed) {
+    c->seed = seed ? seed : DEFAULT_SEED;
     c->rng = c->seed;
 }
 
@@ -95,7 +96,7 @@ void bk_clap_trigger(bk_clap *c, float velocity) {
     int last = 0;
     c->burst_times[0] = 0;
     for (int k = 0; k < 3; k++) {
-        double r = (double)(bk_drum_rand(&c->rng) % 1001u) / 1000.0;
+        double r = (double)(dsp_rng_31(&c->rng) % 1001) / 1000.0;
         double jitter = (r - 0.5) * spread * base_ms[k];
         double ms = base_ms[k] + jitter;
         if (ms < 1.0) ms = 1.0;
@@ -125,10 +126,7 @@ float bk_clap_tick(bk_clap *c) {
     double sig = noise * amp;
 
     double v1, v2;
-    bk_drum_svf f = { c->ic1, c->ic2 };
-    bk_drum_svf_tick(&f, sig, c->g, 1.0 / CLAP_Q, &v1, &v2);
-    c->ic1 = f.ic1;
-    c->ic2 = f.ic2;
+    dsp_svf_tick_gk(c->svf, sig, c->g, 1.0 / CLAP_Q, &v1, &v2);
     double out = tanh(v1 / sqrt(CLAP_Q) * 1.2);
 
     c->burst_env -= c->burst_coef * c->burst_env;
@@ -153,6 +151,7 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     (void)in;
     bk_clap_process((bk_clap *)u, out[0], n);
 }
+static void  g_seed(void *u, uint32_t seed) { bk_clap_seed((bk_clap *)u, seed); }
 static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_clap_trigger((bk_clap *)u, vel);
@@ -179,4 +178,5 @@ const bk_unit_class bk_clap_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .seed = g_seed,
 };

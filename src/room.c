@@ -11,7 +11,7 @@
  */
 #include <string.h>
 
-#include "reverbs_shared.h"
+#include "dsp_delay.h"
 #include "bekkr/room.h"
 
 static const int k_dly_len[4] = { 1487, 2237, 2903, 3697 };
@@ -68,12 +68,14 @@ bk_status bk_room_init(bk_room *rm, float sample_rate, void *memory, size_t memo
 
     bk_arena arena = { (unsigned char *)memory, memory_size };
     for (int i = 0; i < 4; i++) {
-        rm->dly_len[i] = bk_scale_len(k_dly_len[i], sample_rate);
-        rm->dly[i] = (float *)bk_arena_take(&arena, (size_t)rm->dly_len[i] * sizeof(float));
+        int len = bk_scale_len(k_dly_len[i], sample_rate);
+        dsp_line_init(&rm->dly[i], (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)),
+                      len);
     }
     for (int i = 0; i < 2; i++) {
-        rm->diff_len[i] = bk_scale_len(k_diff_len[i], sample_rate);
-        rm->diff[i] = (float *)bk_arena_take(&arena, (size_t)rm->diff_len[i] * sizeof(float));
+        int len = bk_scale_len(k_diff_len[i], sample_rate);
+        dsp_line_init(&rm->diff[i], (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)),
+                      len);
     }
 
     for (int i = 0; i < BK_ROOM_NUM_PARAMS; i++) rm->params[i] = k_params[i].def;
@@ -84,13 +86,11 @@ bk_status bk_room_init(bk_room *rm, float sample_rate, void *memory, size_t memo
 
 void bk_room_reset(bk_room *rm) {
     for (int i = 0; i < 4; i++) {
-        memset(rm->dly[i], 0, (size_t)rm->dly_len[i] * sizeof(float));
-        rm->dly_pos[i] = 0;
+        dsp_line_clear(&rm->dly[i]);
         rm->damp[i] = 0.0;
     }
     for (int i = 0; i < 2; i++) {
-        memset(rm->diff[i], 0, (size_t)rm->diff_len[i] * sizeof(float));
-        rm->diff_pos[i] = 0;
+        dsp_line_clear(&rm->diff[i]);
     }
 }
 
@@ -107,16 +107,16 @@ float bk_room_get_param(const bk_room *rm, int param) {
 
 float bk_room_tick(bk_room *rm, float input) {
     double dry = (double)input;
-    double x = bk_rv_ap(rm->diff[0], rm->diff_len[0], &rm->diff_pos[0], dry, k_diff_g[0]);
-    x = bk_rv_ap(rm->diff[1], rm->diff_len[1], &rm->diff_pos[1], x, k_diff_g[1]);
+    double x = dsp_line_ap(&rm->diff[0], dry, k_diff_g[0]);
+    x = dsp_line_ap(&rm->diff[1], x, k_diff_g[1]);
 
     double damped[4];
     for (int i = 0; i < 4; i++) {
-        int len = rm->dly_len[i];
+        int len = rm->dly[i].len;
         double d = (double)len * rm->size_factor;
         if (d > (double)(len - 2)) d = (double)(len - 2);
         if (d < 1.0) d = 1.0;
-        double tap = bk_rv_read_lin(rm->dly[i], len, rm->dly_pos[i], d);
+        double tap = dsp_line_read(&rm->dly[i], d);
         rm->damp[i] = rm->damp_alpha * rm->damp[i] + (1.0 - rm->damp_alpha) * tap;
         damped[i] = rm->damp[i];
     }
@@ -128,10 +128,7 @@ float bk_room_tick(bk_room *rm, float input) {
         mixed[i] = s * H4_NORM;
     }
 
-    for (int i = 0; i < 4; i++) {
-        rm->dly[i][rm->dly_pos[i]] = (float)(x + mixed[i] * rm->decay);
-        if (++rm->dly_pos[i] >= rm->dly_len[i]) rm->dly_pos[i] = 0;
-    }
+    for (int i = 0; i < 4; i++) dsp_line_push(&rm->dly[i], x + mixed[i] * rm->decay);
 
     double wet = (damped[0] + damped[1] + damped[2] + damped[3]) * 0.5;
     double mix = rm->params[BK_ROOM_MIX];

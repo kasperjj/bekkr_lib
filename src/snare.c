@@ -19,7 +19,8 @@
  */
 #include <string.h>
 
-#include "drums_shared.h"
+#include "drum_common.h"
+#include "dsp_filter.h"
 #include "bekkr/snare.h"
 
 #define DEFAULT_SEED 0x5A4E0001u
@@ -79,7 +80,7 @@ bk_status bk_snare_init(bk_snare *s, float sample_rate) {
 void bk_snare_reset(bk_snare *s) {
     s->phase = 0.0;
     s->amp = s->filt_env = s->pitch_env = 0.0;
-    s->ic1 = s->ic2 = 0.0;
+    s->svf[0] = s->svf[1] = 0.0;
     s->rng = s->seed;
 }
 
@@ -94,8 +95,8 @@ float bk_snare_get_param(const bk_snare *s, int param) {
     return s->params[param];
 }
 
-void bk_snare_set_seed(bk_snare *s, uint32_t seed) {
-    s->seed = bk_drum_seed(seed);
+void bk_snare_seed(bk_snare *s, uint32_t seed) {
+    s->seed = seed ? seed : DEFAULT_SEED;
     s->rng = s->seed;
 }
 
@@ -128,11 +129,8 @@ float bk_snare_tick(bk_snare *s) {
     double q = 0.5 + (double)p[BK_SNARE_RESONANCE] * 5.5;
     double k = 1.0 / q;
     double g = tan(BK_PI * cutoff / s->sample_rate);
-    bk_drum_svf f = { s->ic1, s->ic2 };
     double v1, v2;
-    bk_drum_svf_tick(&f, mix, g, k, &v1, &v2);
-    s->ic1 = f.ic1;
-    s->ic2 = f.ic2;
+    dsp_svf_tick_gk(s->svf, mix, g, k, &v1, &v2);
     double lp = tanh(v2 * 1.2);   /* soft-clip the resonant peaks */
 
     double out = lp * s->amp;
@@ -163,6 +161,7 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     (void)in;
     bk_snare_process((bk_snare *)u, out[0], n);
 }
+static void  g_seed(void *u, uint32_t seed) { bk_snare_seed((bk_snare *)u, seed); }
 static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_snare_trigger((bk_snare *)u, vel);
@@ -189,4 +188,5 @@ const bk_unit_class bk_snare_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .seed = g_seed,
 };

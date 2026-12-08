@@ -18,7 +18,8 @@
  */
 #include <string.h>
 
-#include "reverbs_shared.h"
+#include "dsp_delay.h"
+#include "dsp_rng.h"
 #include "bekkr/cloud.h"
 
 #define PRE_LEN   8192   /* ~186 ms predelay ring */
@@ -95,15 +96,11 @@ static const bk_param_info k_params[BK_CLOUD_NUM_PARAMS] = {
 
 /* ── Seeded geometry ──────────────────────────────────────────────── */
 
-static uint32_t rng_next(uint32_t *s) {
-    uint32_t x = *s;
-    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-    *s = x;
-    return x;
-}
-
+/* The geometry draws must stay bit-identical (each set name is a
+ * reproducible place), so this keeps its own low-24-bit mapping rather
+ * than dsp_rng_unit(). Not user-seedable for the same reason. */
 static double frand(uint32_t *s) {
-    return (double)(rng_next(s) & 0xFFFFFF) / 16777216.0;
+    return (double)(dsp_rng_u32(s) & 0xFFFFFF) / 16777216.0;
 }
 
 /* Buffer lengths at `sr`, in carve order. */
@@ -145,6 +142,10 @@ static void compute_feedback(bk_cloud *c) {
         }
 }
 
+static float *take_line(bk_arena *arena, int len) {
+    return (float *)bk_arena_take(arena, (size_t)len * sizeof(float));
+}
+
 /* Clear the whole tank and lay out the geometry of the current set. */
 static void build(bk_cloud *c) {
     const cloud_set *cs = &k_sets[c->set];
@@ -167,19 +168,26 @@ static void build(bk_cloud *c) {
     for (int chi = 0; chi < 2; chi++) {
         bk_cloud_channel *st = &c->ch[chi];
         memset(st, 0, sizeof(*st));
-        st->pre = (float *)bk_arena_take(&arena, (size_t)c->pre_len * sizeof(float));
-        for (int s = 0; s < BK_CLOUD_MAX_STAGES; s++)
-            st->ap[s] = (float *)bk_arena_take(&arena, (size_t)c->ap_buf_len * sizeof(float));
-        for (int i = 0; i < BK_CLOUD_MAX_LINES; i++)
-            st->line[i] = (float *)bk_arena_take(&arena, (size_t)c->line_buf_len * sizeof(float));
+        st->pre.buf = take_line(&arena, c->pre_len);
+        st->pre.len = c->pre_len;
+        for (int s = 0; s < BK_CLOUD_MAX_STAGES; s++) {
+            st->ap[s].buf = take_line(&arena, c->ap_buf_len);
+            st->ap[s].len = c->ap_buf_len;
+        }
+        for (int i = 0; i < BK_CLOUD_MAX_LINES; i++) {
+            st->line[i].buf = take_line(&arena, c->line_buf_len);
+            st->line[i].len = c->line_buf_len;
+        }
+        /* In-loop allpass lengths come from the geometry below. */
         for (int i = 0; i < BK_CLOUD_MAX_LINES; i++)
             for (int a = 0; a < LINE_APS; a++)
-                st->lap[i][a] = (float *)bk_arena_take(&arena, (size_t)c->lap_buf_len * sizeof(float));
-        st->shim = (float *)bk_arena_take(&arena, (size_t)c->shim_len * sizeof(float));
+                st->lap[i][a].buf = take_line(&arena, c->lap_buf_len);
+        st->shim.buf = take_line(&arena, c->shim_len);
+        st->shim.len = c->shim_len;
 
         uint32_t rng = cs->seed ^ (chi ? 0x9E3779B9u : 0u);
         if (rng == 0) rng = 1;  /* xorshift fixed point */
-        for (int n = 0; n < 4; n++) rng_next(&rng);
+        for (int n = 0; n < 4; n++) dsp_rng_u32(&rng);
 
         /* Diffusers: geometric length ranges, early stages tight, later
          * ones long, so density blooms without a pre-echo gap. */
@@ -212,7 +220,7 @@ static void build(bk_cloud *c) {
             for (int a = 0; a < LINE_APS; a++) {
                 int alen = (int)((4.0 + frand(&rng) * 20.0) * 0.001 * sr);
                 if (alen > c->lap_buf_len - 2) alen = c->lap_buf_len - 2;
-                st->lap_len[i][a] = alen;
+                st->lap[i][a].len = alen;
             }
         }
         st->shim_phase[1] = 0.5;  /* sin² windows sum to unity */
@@ -296,12 +304,8 @@ static double cloud_channel(bk_cloud *c, bk_cloud_channel *st, double in) {
     if (cs->drive > 0.0) x = tanh(x * cs->drive) / tanh(cs->drive);
 
     /* Predelay, write-then-read so 0 is a clean passthrough. */
-    int wp = st->pre_pos;
-    st->pre[wp] = (float)x;
-    int rp = wp - c->pre_d;
-    if (rp < 0) rp += c->pre_len;
-    x = (double)st->pre[rp];
-    if (++st->pre_pos >= c->pre_len) st->pre_pos = 0;
+    dsp_line_push(&st->pre, x);
+    x = dsp_line_tap(&st->pre, c->pre_d + 1);
 
     /* Last sample's shimmer return re-enters before the diffusers. */
     x += st->shim_ret;
@@ -312,8 +316,7 @@ static double cloud_channel(bk_cloud *c, bk_cloud_channel *st, double in) {
         ph += st->ap_lfo_inc[s];
         if (ph >= 1.0) ph -= 1.0;
         st->ap_lfo_phase[s] = ph;
-        x = bk_rv_ap_mod(st->ap[s], c->ap_buf_len, &st->ap_pos[s], x, cs->ap_g,
-                         st->ap_len[s], lfo);
+        x = dsp_line_ap_mod(&st->ap[s], x, cs->ap_g, (double)st->ap_len[s] + lfo);
     }
 
     double acc = 0.0;
@@ -324,8 +327,7 @@ static double cloud_channel(bk_cloud *c, bk_cloud_channel *st, double in) {
         if (ph >= 1.0) ph -= 1.0;
         st->line_lfo_phase[i] = ph;
 
-        double tap = bk_rv_read_lin(st->line[i], c->line_buf_len, st->line_pos[i],
-                                    st->line_len[i] + lfo);
+        double tap = dsp_line_read(&st->line[i], st->line_len[i] + lfo);
         st->line_lp[i] += c->damp_a * (tap - st->line_lp[i]);
         double v = st->line_lp[i];
         /* tanh(s·v)/s: unity for small signals (RT60 holds), compresses
@@ -335,17 +337,15 @@ static double cloud_channel(bk_cloud *c, bk_cloud_channel *st, double in) {
 
         double fbv = v * st->line_fb[i];
         for (int a = 0; a < LINE_APS; a++)
-            fbv = bk_rv_ap(st->lap[i][a], st->lap_len[i][a], &st->lap_pos[i][a], fbv, 0.5);
-        st->line[i][st->line_pos[i]] = (float)(x + fbv);
-        if (++st->line_pos[i] >= c->line_buf_len) st->line_pos[i] = 0;
+            fbv = dsp_line_ap(&st->lap[i][a], fbv, 0.5);
+        dsp_line_push(&st->line[i], x + fbv);
     }
     double wet = acc * (0.5 / sqrt((double)cs->lines));
 
     /* Shimmer: two taps walk the ring at `ratio`, each under a sin²
      * window that is zero where it splices, half a window apart so the
      * gains sum to one. */
-    st->shim[st->shim_pos] = (float)wet;
-    if (++st->shim_pos >= c->shim_len) st->shim_pos = 0;
+    dsp_line_push(&st->shim, wet);
     if (c->shim_g > 0.0) {
         double sum = 0.0;
         for (int t = 0; t < 2; t++) {
@@ -353,8 +353,7 @@ static double cloud_channel(bk_cloud *c, bk_cloud_channel *st, double in) {
             phx += (1.0 - c->ratio) / c->shim_win;
             phx -= floor(phx);
             st->shim_phase[t] = phx;
-            double tapv = bk_rv_read_lin(st->shim, c->shim_len, st->shim_pos,
-                                         phx * c->shim_win + 1.0);
+            double tapv = dsp_line_read(&st->shim, phx * c->shim_win + 1.0);
             double win = sin(BK_PI * phx);
             sum += tapv * win * win;
         }

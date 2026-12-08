@@ -20,7 +20,7 @@
  *
  * The noise and the timing jitter come from a per-instance generator,
  * so renders are repeatable: bk_clap_reset() restarts it from the seed.
- * Give layered instances different seeds with bk_clap_set_seed().
+ * Give layered instances different seeds with bk_clap_seed().
  *
  * Triggering: bk_clap_trigger(). Through the generic class, note_on
  * fires the voice and ignores the note frequency; there is no note_off.
@@ -69,7 +69,7 @@ typedef struct bk_clap {
     int    samples_since;
     double velocity;
     double burst_env, tail_env;
-    double ic1, ic2;       /* filter state */
+    double svf[2];         /* filter state */
     uint32_t rng;
 } bk_clap;
 
@@ -78,9 +78,10 @@ bk_status bk_clap_init(bk_clap *c, float sample_rate);
 void  bk_clap_reset(bk_clap *c);
 void  bk_clap_set_param(bk_clap *c, int param, float value);
 float bk_clap_get_param(const bk_clap *c, int param);
-/* Seed for the noise generator (0 picks a fixed nonzero seed). Takes
- * effect now and at every reset. */
-void  bk_clap_set_seed(bk_clap *c, uint32_t seed);
+/* Seed the noise generator: the sequence restarts from `seed` now and
+ * at every reset. 0 selects this voice's own default seed (each drum
+ * has a different one, so layered voices don't share noise). */
+void  bk_clap_seed(bk_clap *c, uint32_t seed);
 /* Fire the voice. `velocity` 0 .. 1 sets the burst and tail level. */
 void  bk_clap_trigger(bk_clap *c, float velocity);
 float bk_clap_tick(bk_clap *c);

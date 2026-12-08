@@ -12,7 +12,7 @@
  */
 #include <string.h>
 
-#include "filters_shared.h"
+#include "dsp_filter.h"
 #include "bekkr/filter_bank.h"
 
 static const double k_freqs[BK_FILTER_BANK_BANDS] = {
@@ -42,7 +42,7 @@ float bk_filter_bank_band_frequency(int i) {
 
 static void update_derived(bk_filter_bank *f) {
     double inv_q = 1.0 / (double)f->params[BK_FILTER_BANK_Q];
-    for (int b = 0; b < BK_FILTER_BANK_BANDS; b++) flt_svf_make(f->coef[b], f->g[b], inv_q);
+    for (int b = 0; b < BK_FILTER_BANK_BANDS; b++) dsp_svf_make(f->coef[b], f->g[b], inv_q);
 }
 
 bk_status bk_filter_bank_init(bk_filter_bank *f, float sample_rate) {
@@ -50,7 +50,7 @@ bk_status bk_filter_bank_init(bk_filter_bank *f, float sample_rate) {
     memset(f, 0, sizeof(*f));
     f->sample_rate = sample_rate;
     for (int b = 0; b < BK_FILTER_BANK_BANDS; b++)
-        f->g[b] = flt_svf_g(k_freqs[b], sample_rate, 0.45);
+        f->g[b] = dsp_svf_g(k_freqs[b], sample_rate, 0.45);
     for (int i = 0; i < BK_FILTER_BANK_NUM_PARAMS; i++) f->params[i] = k_params[i].def;
     update_derived(f);
     return BK_OK;
@@ -76,8 +76,8 @@ float bk_filter_bank_tick(bk_filter_bank *f, float input) {
     double out = 0.0;
     for (int b = 0; b < BK_FILTER_BANK_BANDS; b++) {
         double v1, v2;
-        flt_svf_tick(f->coef[b], f->ic[b], in, &v1, &v2);
-        out += (v1 * f->coef[b][FLT_SVF_K]) * (double)f->params[BK_FILTER_BANK_BAND1 + b];
+        dsp_svf_tick(f->coef[b], f->ic[b], in, &v1, &v2);
+        out += (v1 * f->coef[b][DSP_SVF_K]) * (double)f->params[BK_FILTER_BANK_BAND1 + b];
     }
     double emphasis = 0.3 + (double)f->params[BK_FILTER_BANK_EMPHASIS] * 1.7;
     return (float)(out * emphasis);

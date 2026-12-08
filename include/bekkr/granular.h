@@ -90,7 +90,8 @@ typedef struct bk_granular {
 size_t bk_granular_memory_size(float sample_rate);
 bk_status bk_granular_init(bk_granular *g, float sample_rate, void *memory, size_t memory_size);
 void  bk_granular_reset(bk_granular *g);
-/* Seed the grain randomness (default 1) and restart its sequence. */
+/* Seed the grain randomness: the sequence restarts from `seed` now and
+ * at every reset. 0 selects the default seed. */
 void  bk_granular_seed(bk_granular *g, uint32_t seed);
 void  bk_granular_set_param(bk_granular *g, int param, float value);
 float bk_granular_get_param(const bk_granular *g, int param);

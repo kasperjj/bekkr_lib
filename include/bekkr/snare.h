@@ -20,7 +20,7 @@
  *
  * The noise comes from a per-instance generator, so renders are
  * repeatable: bk_snare_reset() restarts it from the seed. Give layered
- * instances different seeds with bk_snare_set_seed().
+ * instances different seeds with bk_snare_seed().
  *
  * Triggering: bk_snare_trigger(). Through the generic class, note_on
  * fires the voice and ignores the note frequency; there is no note_off.
@@ -71,7 +71,7 @@ typedef struct bk_snare {
     /* state */
     double phase;
     double amp, filt_env, pitch_env;
-    double ic1, ic2;     /* filter state */
+    double svf[2];       /* filter state */
     uint32_t rng;
 } bk_snare;
 
@@ -80,9 +80,10 @@ bk_status bk_snare_init(bk_snare *s, float sample_rate);
 void  bk_snare_reset(bk_snare *s);
 void  bk_snare_set_param(bk_snare *s, int param, float value);
 float bk_snare_get_param(const bk_snare *s, int param);
-/* Seed for the noise generator (0 picks a fixed nonzero seed). Takes
- * effect now and at every reset. */
-void  bk_snare_set_seed(bk_snare *s, uint32_t seed);
+/* Seed the noise generator: the sequence restarts from `seed` now and
+ * at every reset. 0 selects this voice's own default seed (each drum
+ * has a different one, so layered voices don't share noise). */
+void  bk_snare_seed(bk_snare *s, uint32_t seed);
 /* Fire the voice. `velocity` 0 .. 1 sets the peak level. */
 void  bk_snare_trigger(bk_snare *s, float velocity);
 float bk_snare_tick(bk_snare *s);

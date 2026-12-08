@@ -18,7 +18,7 @@
 #include <string.h>
 
 #include "internal.h"
-#include "distortion_shared.h"
+#include "dsp_saturate.h"
 #include "bekkr/air_exciter.h"
 
 #define SVF_K 1.4142135623730951   /* Q = 0.707 */
@@ -44,12 +44,8 @@ static const bk_param_info k_params[BK_AIR_EXCITER_NUM_PARAMS] = {
 
 static void update_derived(bk_air_exciter *a) {
     double sr = a->sample_rate;
-    double fc = (double)a->params[BK_AIR_EXCITER_CROSSOVER];
-    if (fc > 0.45 * sr) fc = 0.45 * sr;
-    double g = tan(BK_PI * fc / sr);
-    a->a1 = 1.0 / (1.0 + g * (g + SVF_K));
-    a->a2 = g * a->a1;
-    a->a3 = g * a->a2;
+    dsp_svf_make(a->svf, dsp_svf_g((double)a->params[BK_AIR_EXCITER_CROSSOVER], sr, 0.45),
+                 SVF_K);
 
     double heat = (double)a->params[BK_AIR_EXCITER_HEAT];
     a->drive = 1.0 + heat * 4.0;
@@ -64,7 +60,7 @@ bk_status bk_air_exciter_init(bk_air_exciter *a, float sample_rate) {
     if (!a || !(sample_rate > 0.0f)) return BK_ERR_ARGUMENT;
     memset(a, 0, sizeof(*a));
     a->sample_rate = sample_rate;
-    bk_os_tanh_coef(a->lp, sample_rate);
+    dsp_os_tanh_coef(a->lp, sample_rate);
     a->atk = bk_onepole_tau(0.005, sample_rate);
     a->rel = bk_onepole_tau(0.200, sample_rate);
     a->kg = bk_onepole_tau(0.05, sample_rate);
@@ -75,10 +71,8 @@ bk_status bk_air_exciter_init(bk_air_exciter *a, float sample_rate) {
 }
 
 void bk_air_exciter_reset(bk_air_exciter *a) {
-    memset(a->split_ic1, 0, sizeof(a->split_ic1));
-    memset(a->split_ic2, 0, sizeof(a->split_ic2));
-    memset(a->post_ic1, 0, sizeof(a->post_ic1));
-    memset(a->post_ic2, 0, sizeof(a->post_ic2));
+    memset(a->split, 0, sizeof(a->split));
+    memset(a->post, 0, sizeof(a->post));
     memset(a->os_hist, 0, sizeof(a->os_hist));
     memset(a->os_lp, 0, sizeof(a->os_lp));
     a->env = 0.0;
@@ -97,7 +91,6 @@ float bk_air_exciter_get_param(const bk_air_exciter *a, int param) {
 }
 
 void bk_air_exciter_tick(bk_air_exciter *a, float *l, float *r) {
-    const double a1 = a->a1, a2 = a->a2, a3 = a->a3;
     const double heat = (double)a->params[BK_AIR_EXCITER_HEAT];
     const double mix = (double)a->params[BK_AIR_EXCITER_MIX];
 
@@ -105,22 +98,15 @@ void bk_air_exciter_tick(bk_air_exciter *a, float *l, float *r) {
     double band[2], excite[2];
     for (int ch = 0; ch < 2; ch++) {
         /* Crossover: SVF highpass. */
-        double v3 = in[ch] - a->split_ic2[ch];
-        double v1 = a1 * a->split_ic1[ch] + a2 * v3;
-        double v2 = a->split_ic2[ch] + a2 * a->split_ic1[ch] + a3 * v3;
-        a->split_ic1[ch] = 2.0 * v1 - a->split_ic1[ch];
-        a->split_ic2[ch] = 2.0 * v2 - a->split_ic2[ch];
+        double v1, v2;
+        dsp_svf_tick(a->svf, a->split[ch], in[ch], &v1, &v2);
         band[ch] = in[ch] - SVF_K * v1 - v2;
 
         /* Heat: saturate the band, then highpass the result again. */
-        double d = bk_os_tanh(a->lp, a->os_hist[ch], a->os_lp[ch],
+        double d = dsp_os_tanh(a->lp, a->os_hist[ch], a->os_lp[ch],
                               band[ch], a->drive, a->bias, a->tb, a->inorm);
-        double w3 = d - a->post_ic2[ch];
-        double w1 = a1 * a->post_ic1[ch] + a2 * w3;
-        double w2 = a->post_ic2[ch] + a2 * a->post_ic1[ch] + a3 * w3;
-        a->post_ic1[ch] = 2.0 * w1 - a->post_ic1[ch];
-        a->post_ic2[ch] = 2.0 * w2 - a->post_ic2[ch];
-        excite[ch] = d - SVF_K * w1 - w2;
+        dsp_svf_tick(a->svf, a->post[ch], d, &v1, &v2);
+        excite[ch] = d - SVF_K * v1 - v2;
     }
 
     /* Lift: stereo-linked upward compression of the band. */

@@ -99,7 +99,11 @@ static void test_wobble_dust(void) {
     bk_wobble_dust w;
     CHECK(bk_wobble_dust_init(&w, SR, mem, size) == BK_OK, "wobble init");
 
-    /* No wobble: a clean 12 ms delay. */
+    CHECK(bk_wobble_dust_class.flags & BK_UNIT_SELF_NOISE, "wobble_dust is self-noise");
+    CHECK(bk_wobble_dust_get_param(&w, BK_WOBBLE_DUST_DUST) == 0.3f, "dust default 0.3");
+
+    /* No wobble, no dust: a clean 12 ms delay. */
+    bk_wobble_dust_set_param(&w, BK_WOBBLE_DUST_DUST, 0.0f);
     bk_wobble_dust_set_param(&w, BK_WOBBLE_DUST_WOBBLE, 0.0f);
     bk_wobble_dust_set_param(&w, BK_WOBBLE_DUST_MIX, 1.0f);
     static float y[44100];
@@ -129,6 +133,17 @@ static void test_wobble_dust(void) {
         memcpy(runs[k], y, sizeof(runs[k]));
     }
     CHECK(memcmp(runs[0], runs[1], sizeof(runs[0])) == 0, "dust repeatable after reset");
+
+    /* Seeds: same seed same crackle, another seed another. */
+    float seeded[3][2000];
+    const uint32_t seeds[3] = { 99u, 99u, 100u };
+    for (int k = 0; k < 3; k++) {
+        bk_wobble_dust_seed(&w, seeds[k]);
+        bk_wobble_dust_reset(&w);
+        for (int i = 0; i < 2000; i++) seeded[k][i] = bk_wobble_dust_tick(&w, 0.0f);
+    }
+    CHECK(memcmp(seeded[0], seeded[1], sizeof(seeded[0])) == 0, "dust seed repeatable");
+    CHECK(memcmp(seeded[0], seeded[2], sizeof(seeded[0])) != 0, "dust seed changes crackle");
     free(mem);
 }
 

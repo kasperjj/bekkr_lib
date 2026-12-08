@@ -12,7 +12,7 @@
  */
 #include <string.h>
 
-#include "reverbs_shared.h"
+#include "dsp_delay.h"
 #include "bekkr/hall.h"
 
 /* Mutually prime line lengths, about 41..119 ms. */
@@ -82,12 +82,14 @@ bk_status bk_hall_init(bk_hall *h, float sample_rate, void *memory, size_t memor
 
     bk_arena arena = { (unsigned char *)memory, memory_size };
     for (int i = 0; i < BK_HALL_LINES; i++) {
-        h->dly_len[i] = bk_scale_len(k_dly_len[i], sample_rate);
-        h->dly[i] = (float *)bk_arena_take(&arena, (size_t)h->dly_len[i] * sizeof(float));
+        int len = bk_scale_len(k_dly_len[i], sample_rate);
+        dsp_line_init(&h->dly[i], (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)),
+                      len);
     }
     for (int i = 0; i < 3; i++) {
-        h->diff_len[i] = bk_scale_len(k_diff_len[i], sample_rate);
-        h->diff[i] = (float *)bk_arena_take(&arena, (size_t)h->diff_len[i] * sizeof(float));
+        int len = bk_scale_len(k_diff_len[i], sample_rate);
+        dsp_line_init(&h->diff[i], (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)),
+                      len);
     }
     h->lfo_depth = LFO_DEPTH * (double)sample_rate / BK_REF_RATE;
     h->lfo_inc = LFO_HZ / (double)sample_rate;
@@ -100,14 +102,10 @@ bk_status bk_hall_init(bk_hall *h, float sample_rate, void *memory, size_t memor
 
 void bk_hall_reset(bk_hall *h) {
     for (int i = 0; i < BK_HALL_LINES; i++) {
-        memset(h->dly[i], 0, (size_t)h->dly_len[i] * sizeof(float));
-        h->dly_pos[i] = 0;
+        dsp_line_clear(&h->dly[i]);
         h->damp[i] = 0.0;
     }
-    for (int i = 0; i < 3; i++) {
-        memset(h->diff[i], 0, (size_t)h->diff_len[i] * sizeof(float));
-        h->diff_pos[i] = 0;
-    }
+    for (int i = 0; i < 3; i++) dsp_line_clear(&h->diff[i]);
     h->lfo_phase = 0.0;
 }
 
@@ -127,7 +125,7 @@ void bk_hall_tick(bk_hall *h, float *l, float *r) {
     double x = (dry_l + dry_r) * 0.5;
 
     for (int i = 0; i < 3; i++)
-        x = bk_rv_ap(h->diff[i], h->diff_len[i], &h->diff_pos[i], x, k_diff_g[i]);
+        x = dsp_line_ap(&h->diff[i], x, k_diff_g[i]);
 
     /* Slow drift on three read taps at incommensurate rates. */
     double tap_mod[3];
@@ -140,12 +138,12 @@ void bk_hall_tick(bk_hall *h, float *l, float *r) {
 
     double damped[BK_HALL_LINES];
     for (int i = 0; i < BK_HALL_LINES; i++) {
-        int len = h->dly_len[i];
+        int len = h->dly[i].len;
         double d = (double)len * h->size_factor;
         if (i < 3) d += tap_mod[i];
         if (d > (double)(len - 2)) d = (double)(len - 2);
         if (d < 1.0) d = 1.0;
-        double tap = bk_rv_read_lin(h->dly[i], len, h->dly_pos[i], d);
+        double tap = dsp_line_read(&h->dly[i], d);
         h->damp[i] = h->damp_alpha * h->damp[i] + (1.0 - h->damp_alpha) * tap;
         damped[i] = h->damp[i];
     }
@@ -157,10 +155,7 @@ void bk_hall_tick(bk_hall *h, float *l, float *r) {
         mixed[i] = s * H_NORM;
     }
 
-    for (int i = 0; i < BK_HALL_LINES; i++) {
-        h->dly[i][h->dly_pos[i]] = (float)(x + mixed[i] * h->decay);
-        if (++h->dly_pos[i] >= h->dly_len[i]) h->dly_pos[i] = 0;
-    }
+    for (int i = 0; i < BK_HALL_LINES; i++) dsp_line_push(&h->dly[i], x + mixed[i] * h->decay);
 
     double out_l = 0.0, out_r = 0.0;
     for (int i = 0; i < BK_HALL_LINES; i++) {

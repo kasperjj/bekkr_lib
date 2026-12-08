@@ -10,7 +10,7 @@
  */
 #include <string.h>
 
-#include "voices_shared.h"
+#include "voice_common.h"
 #include "bekkr/fm_voice.h"
 
 static const double k_ratios[] = {
@@ -44,7 +44,7 @@ static const bk_param_info k_params[BK_FM_VOICE_NUM_PARAMS] = {
 static void update_derived(bk_fm_voice *v) {
     double sr = v->sample_rate;
     v->ratio = k_ratios[(int)v->params[BK_FM_VOICE_RATIO]];
-    v->bend_mult = bkv_semitones(v->params[BK_FM_VOICE_BEND]);
+    v->bend_mult = voice_semitones(v->params[BK_FM_VOICE_BEND]);
     v->amp_coef = bk_onepole_tau(v->params[BK_FM_VOICE_DECAY], sr);
     v->mod_coef = bk_onepole_tau(v->params[BK_FM_VOICE_MOD_DECAY], sr);
 }

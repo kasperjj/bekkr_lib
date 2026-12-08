@@ -114,7 +114,7 @@ static void test_snare(void) {
     bk_snare_trigger(&s, 1.0f);
     bk_snare_process(&s, g_buf, 4800);
     CHECK(memcmp(a, g_buf, sizeof(a)) == 0, "snare reset is repeatable");
-    bk_snare_set_seed(&s, 777u);
+    bk_snare_seed(&s, 777u);
     bk_snare_reset(&s);
     bk_snare_trigger(&s, 1.0f);
     bk_snare_process(&s, g_buf, 4800);

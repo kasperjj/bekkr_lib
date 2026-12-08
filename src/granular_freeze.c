@@ -11,7 +11,8 @@
  */
 #include <string.h>
 
-#include "buffer_shared.h"
+#include "granular_common.h"
+#include "dsp_rng.h"
 #include "bekkr/granular_freeze.h"
 
 #define BUF_LEN_REF 88200.0   /* 2 s at 44.1 kHz */
@@ -76,7 +77,6 @@ bk_status bk_granular_freeze_init(bk_granular_freeze *f, float sample_rate, void
     f->sample_rate = sample_rate;
     f->buf = (float *)memory;
     f->buf_len = bk_scale_len(BUF_LEN_REF, sample_rate);
-    f->seed = 1;
     for (int i = 0; i < BK_GRANULAR_FREEZE_NUM_PARAMS; i++) f->params[i] = k_params[i].def;
     update_derived(f);
     bk_granular_freeze_reset(f);
@@ -91,12 +91,12 @@ void bk_granular_freeze_reset(bk_granular_freeze *f) {
     f->frozen = 0;
     f->capture_pos = 0;
     f->held_notes = 0;
-    f->rng = bk_buf_rand_seed(f->seed);
+    f->rng = dsp_rng_seed(f->seed);
 }
 
 void bk_granular_freeze_seed(bk_granular_freeze *f, uint32_t seed) {
     f->seed = seed;
-    f->rng = bk_buf_rand_seed(seed);
+    f->rng = dsp_rng_seed(seed);
 }
 
 void bk_granular_freeze_set_param(bk_granular_freeze *f, int param, float value) {
@@ -151,7 +151,7 @@ float bk_granular_freeze_tick(bk_granular_freeze *f, float input) {
 
             int spread = f->spread;
             int jitter = (spread > 0)
-                ? (bk_buf_rand(&f->rng) % (spread * 2 + 1) - spread) : 0;
+                ? (dsp_rng_31(&f->rng) % (spread * 2 + 1) - spread) : 0;
             int back = f->center_back + jitter;
             if (back < f->min_back) back = f->min_back;
             if (back > f->max_back) back = f->max_back;
@@ -160,14 +160,14 @@ float bk_granular_freeze_tick(bk_granular_freeze *f, float input) {
             gr->pos = (double)start;
 
             gr->pitch = f->base_ratio;
-            gr->amp = 0.7 + ((double)(bk_buf_rand(&f->rng) % 1000) / 1000.0) * 0.3;
+            gr->amp = 0.7 + ((double)(dsp_rng_31(&f->rng) % 1000) / 1000.0) * 0.3;
             break;
         }
     }
     if (f->frozen) f->clock--;
 
     int any_active = 0;
-    double wet = bk_buf_grains_sum(f->grains, BK_GRANULAR_NUM_GRAINS, f->buf, len, &any_active);
+    double wet = bk_grains_sum(f->grains, BK_GRANULAR_NUM_GRAINS, f->buf, len, &any_active);
     if (f->density > 1.0) wet /= sqrt(f->density);
 
     /* Bypass when not frozen and no grain tail is left. */
@@ -192,6 +192,9 @@ static void  g_set(void *u, int p, float v) {
 }
 static float g_get(const void *u, int p) {
     return bk_granular_freeze_get_param((const bk_granular_freeze *)u, p);
+}
+static void  g_seed(void *u, uint32_t seed) {
+    bk_granular_freeze_seed((bk_granular_freeze *)u, seed);
 }
 static void  g_process(void *u, const float *const *in, float *const *out, int n) {
     bk_granular_freeze_process((bk_granular_freeze *)u, in[0], out[0], n);
@@ -220,6 +223,7 @@ const bk_unit_class bk_granular_freeze_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .seed = g_seed,
     .note_on = g_note_on,
     .note_off = g_note_off,
 };

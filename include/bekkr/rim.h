@@ -17,7 +17,7 @@
  *
  * The noise comes from a per-instance generator, so renders are
  * repeatable: bk_rim_reset() restarts it from the seed. Give layered
- * instances different seeds with bk_rim_set_seed().
+ * instances different seeds with bk_rim_seed().
  *
  * Triggering: bk_rim_trigger(). Through the generic class, note_on
  * fires the voice and ignores the note frequency; there is no note_off.
@@ -67,9 +67,10 @@ bk_status bk_rim_init(bk_rim *r, float sample_rate);
 void  bk_rim_reset(bk_rim *r);
 void  bk_rim_set_param(bk_rim *r, int param, float value);
 float bk_rim_get_param(const bk_rim *r, int param);
-/* Seed for the noise generator (0 picks a fixed nonzero seed). Takes
- * effect now and at every reset. */
-void  bk_rim_set_seed(bk_rim *r, uint32_t seed);
+/* Seed the noise generator: the sequence restarts from `seed` now and
+ * at every reset. 0 selects this voice's own default seed (each drum
+ * has a different one, so layered voices don't share noise). */
+void  bk_rim_seed(bk_rim *r, uint32_t seed);
 /* Fire the voice. `velocity` 0 .. 1 sets the peak level. */
 void  bk_rim_trigger(bk_rim *r, float velocity);
 float bk_rim_tick(bk_rim *r);

@@ -10,7 +10,7 @@
  */
 #include <string.h>
 
-#include "dynamics_shared.h"
+#include "dynamics_common.h"
 #include "bekkr/glue_compressor.h"
 
 #define KNEE_DB  6.0

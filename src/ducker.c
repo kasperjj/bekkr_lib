@@ -11,17 +11,18 @@
  */
 #include <string.h>
 
-#include "dynamics_shared.h"
+#include "internal.h"
+#include "dsp_tempo.h"
 #include "bekkr/ducker.h"
 
-static const char *const k_division_choices[] = BK_DYN_DIVISION_LABELS;
+static const char *const k_division_choices[] = DSP_DIVISION_LABELS;
 static const char *const k_shape_choices[] = { "Pluck", "Linear", "Smooth" };
 
 static const bk_param_info k_params[BK_DUCKER_NUM_PARAMS] = {
     { "division", "Division", "",
       "How often the volume dips: once per bar (1/1) down to every "
       "sixteenth. 1/4 is the four-on-the-floor pump.",
-      BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 9.0f, 5.0f, BK_DYN_NUM_DIVISIONS,
+      BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 9.0f, 5.0f, DSP_NUM_DIVISIONS,
       k_division_choices },
     { "shape", "Shape", "",
       "Recovery curve after each dip: pluck snaps back exponentially, "
@@ -38,7 +39,7 @@ static const bk_param_info k_params[BK_DUCKER_NUM_PARAMS] = {
 };
 
 static void update_derived(bk_ducker *d) {
-    d->cycle_beats = bk_dyn_division_beats((int)d->params[BK_DUCKER_DIVISION]);
+    d->cycle_beats = dsp_division_beats((int)d->params[BK_DUCKER_DIVISION]);
     d->beat_inc = (double)d->params[BK_DUCKER_TEMPO] / 60.0 / d->sample_rate;
     d->shape = (int)d->params[BK_DUCKER_SHAPE];
 }

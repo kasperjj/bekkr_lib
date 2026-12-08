@@ -12,8 +12,9 @@
  * Sample-rate notes: the scrape noise is white noise through an 8 Hz
  * one-pole, whose output level falls as the sample rate rises; its gain
  * (70 at 44.1 kHz, ~unit RMS) is scaled by sqrt(rate / 44.1 kHz) to keep
- * the same wobble. The 18 kHz decimation lowpass of the 2× oversampler
- * is capped at 0.45 × the oversampled rate for very low sample rates.
+ * the same wobble. The 2× oversampler is the shared one (dsp_saturate.h):
+ * its 18 kHz decimation lowpass moves down proportionally below
+ * 44.1 kHz.
  * Delay-line length (1024 samples at 44.1 kHz in the original) is
  * doubled here and the tap clamped inside it; the original could wrap
  * only on an extreme noise excursion that does not occur in practice.
@@ -21,6 +22,8 @@
 #include <string.h>
 
 #include "internal.h"
+#include "dsp_rng.h"
+#include "dsp_saturate.h"
 #include "bekkr/tape.h"
 
 #define BUF_LEN_REF   2048.0
@@ -29,7 +32,6 @@
 #define FLUTTER_HZ    6.0
 #define SCRAPE_HZ     8.0
 #define SCRAPE_GAIN   70.0     /* at 44.1 kHz */
-#define DEFAULT_SEED  0x9E3779B9u
 
 static const bk_param_info k_params[BK_TAPE_NUM_PARAMS] = {
     { "drive", "Drive", "",
@@ -47,24 +49,6 @@ static const bk_param_info k_params[BK_TAPE_NUM_PARAMS] = {
       "Dry/wet balance: 0 is dry only, 1 is fully through the tape.",
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 1.0f, 0, NULL },
 };
-
-/* 2× oversampled tanh: Hermite-midpoint upsample, saturate both
- * sub-samples, Butterworth decimation lowpass. One sample of latency.
- * hist[0] is the newest input. */
-static inline double sat_os(const bk_tape *t, double x, double *hist, double *lp) {
-    double p0 = hist[2], p1 = hist[1], p2 = hist[0];
-    double sub[2] = { (-p0 + 9.0 * p1 + 9.0 * p2 - x) / 16.0, p2 };
-    hist[2] = p1; hist[1] = p2; hist[0] = x;
-    double y = 0.0;
-    for (int k = 0; k < 2; k++) {
-        double s = (tanh(sub[k] * t->drive_gain + t->bias) - t->tb) * t->inorm;
-        double v1 = lp[0], v2 = lp[1];
-        y = t->os_b[0] * s + v1;
-        lp[0] = t->os_b[1] * s - t->os_a[0] * y + v2;
-        lp[1] = t->os_b[2] * s - t->os_a[1] * y;
-    }
-    return y;
-}
 
 static void update_derived(bk_tape *t) {
     double drive_n = t->params[BK_TAPE_DRIVE];
@@ -97,23 +81,11 @@ bk_status bk_tape_init(bk_tape *t, float sample_rate, void *memory, size_t memor
     t->buf_l = (float *)bk_arena_take(&arena, (size_t)t->buf_len * sizeof(float));
     t->buf_r = (float *)bk_arena_take(&arena, (size_t)t->buf_len * sizeof(float));
 
-    /* Decimation lowpass: Butterworth biquad (R. Bristow-Johnson's audio
-     * EQ cookbook formulae) at 18 kHz, at the 2× rate. */
-    double fc = 18000.0;
-    if (fc > 0.45 * 2.0 * sr) fc = 0.45 * 2.0 * sr;
-    double omega = BK_TWO_PI * fc / (2.0 * sr);
-    double cs = cos(omega), sn = sin(omega);
-    double alpha = sn / (2.0 * 0.7071067811865476);
-    double a0 = 1.0 + alpha;
-    t->os_b[0] = ((1.0 - cs) / 2.0) / a0;
-    t->os_b[1] = (1.0 - cs) / a0;
-    t->os_b[2] = ((1.0 - cs) / 2.0) / a0;
-    t->os_a[0] = (-2.0 * cs) / a0;
-    t->os_a[1] = (1.0 - alpha) / a0;
+    dsp_os_tanh_coef(t->os_c, sr);
 
     t->scrape_k = 1.0 - exp(-BK_TWO_PI * SCRAPE_HZ / sr);
     t->scrape_gain = SCRAPE_GAIN * sqrt(sr / BK_REF_RATE);
-    t->seed = DEFAULT_SEED;
+    t->seed = 0;
 
     for (int i = 0; i < BK_TAPE_NUM_PARAMS; i++) t->params[i] = k_params[i].def;
     update_derived(t);
@@ -130,12 +102,12 @@ void bk_tape_reset(bk_tape *t) {
     memset(t->os_x, 0, sizeof(t->os_x));
     memset(t->os_lp, 0, sizeof(t->os_lp));
     t->scrape = 0.0;
-    t->rng = t->seed;
+    t->rng = dsp_rng_seed(t->seed);
 }
 
 void bk_tape_seed(bk_tape *t, uint32_t seed) {
-    t->seed = seed ? seed : DEFAULT_SEED;  /* xorshift needs a nonzero state */
-    t->rng = t->seed;
+    t->seed = seed;
+    t->rng = dsp_rng_seed(seed);
 }
 
 void bk_tape_set_param(bk_tape *t, int param, float value) {
@@ -156,12 +128,8 @@ void bk_tape_tick(bk_tape *t, float *l, float *r) {
     double wow_n = t->params[BK_TAPE_WOW];
     double mix = t->params[BK_TAPE_MIX];
 
-    /* Scrape: xorshift32 noise through an 8 Hz one-pole. */
-    uint32_t x = t->rng;
-    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-    t->rng = x;
-    double noise = (double)(x & 0xFFFFFF) / 8388608.0 - 1.0;
-    t->scrape += t->scrape_k * (noise - t->scrape);
+    /* Scrape: white noise through an 8 Hz one-pole. */
+    t->scrape += t->scrape_k * (dsp_rng_bipolar(&t->rng) - t->scrape);
 
     /* Wow is a slow sine; flutter is mostly scrape with a little 6 Hz
      * sine: a pure sine reads as vibrato. Both channels share it. */
@@ -178,8 +146,10 @@ void bk_tape_tick(bk_tape *t, float *l, float *r) {
     /* Saturation blended in by drive; the linear part uses the one-
      * sample-old input to stay aligned with the oversampler. */
     double lin_l = t->os_x[0][0], lin_r = t->os_x[1][0];
-    double os_l = sat_os(t, dry_l, t->os_x[0], t->os_lp[0]);
-    double os_r = sat_os(t, dry_r, t->os_x[1], t->os_lp[1]);
+    double os_l = dsp_os_tanh(t->os_c, t->os_x[0], t->os_lp[0], dry_l, t->drive_gain, t->bias,
+                              t->tb, t->inorm);
+    double os_r = dsp_os_tanh(t->os_c, t->os_x[1], t->os_lp[1], dry_r, t->drive_gain, t->bias,
+                              t->tb, t->inorm);
     double sat_l = (1.0 - drive_n) * lin_l + drive_n * os_l;
     double sat_r = (1.0 - drive_n) * lin_r + drive_n * os_r;
 
@@ -224,6 +194,7 @@ static bk_status g_init(void *u, float sr, void *mem, size_t size) {
 static void  g_reset(void *u) { bk_tape_reset((bk_tape *)u); }
 static void  g_set(void *u, int p, float v) { bk_tape_set_param((bk_tape *)u, p, v); }
 static float g_get(const void *u, int p) { return bk_tape_get_param((const bk_tape *)u, p); }
+static void  g_seed(void *u, uint32_t seed) { bk_tape_seed((bk_tape *)u, seed); }
 static void  g_process(void *u, const float *const *in, float *const *out, int n) {
     bk_tape_process((bk_tape *)u, in[0], in[1], out[0], out[1], n);
 }
@@ -246,4 +217,5 @@ const bk_unit_class bk_tape_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .seed = g_seed,
 };

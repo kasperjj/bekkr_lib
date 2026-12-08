@@ -18,6 +18,10 @@
  * portions. Then transient-keyed tanh saturation, then randomly timed
  * impulses scaled by the body envelope, then a ±4 safety clamp.
  *
+ * Randomness: crackle timing comes from a per-instance generator, so
+ * renders are repeatable; bk_transient_shaper_seed() picks the sequence
+ * and reset restarts it.
+ *
  * Example:
  *   bk_transient_shaper t;
  *   bk_transient_shaper_init(&t, 48000.0f);
@@ -47,6 +51,7 @@ typedef enum bk_transient_shaper_param {
 typedef struct bk_transient_shaper {
     float  params[BK_TRANSIENT_SHAPER_NUM_PARAMS];
     double sample_rate;
+    uint32_t seed;
     /* derived */
     double fast_atk, slow_atk, rel;
     /* runtime state */
@@ -57,6 +62,9 @@ typedef struct bk_transient_shaper {
 
 bk_status bk_transient_shaper_init(bk_transient_shaper *t, float sample_rate);
 void  bk_transient_shaper_reset(bk_transient_shaper *t);
+/* Seed the crackle generator: the sequence restarts from `seed` now and
+ * at every reset. 0 selects the default seed. */
+void  bk_transient_shaper_seed(bk_transient_shaper *t, uint32_t seed);
 void  bk_transient_shaper_set_param(bk_transient_shaper *t, int param, float value);
 float bk_transient_shaper_get_param(const bk_transient_shaper *t, int param);
 float bk_transient_shaper_tick(bk_transient_shaper *t, float in);

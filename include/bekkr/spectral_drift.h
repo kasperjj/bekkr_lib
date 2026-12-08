@@ -58,10 +58,10 @@ typedef struct bk_spectral_drift {
     float  params[BK_SPECTRAL_DRIFT_NUM_PARAMS];
     double sample_rate;
     /* derived */
-    double a1[BK_SPECTRAL_DRIFT_BANDS], a2[BK_SPECTRAL_DRIFT_BANDS], a3[BK_SPECTRAL_DRIFT_BANDS];
+    double svf[BK_SPECTRAL_DRIFT_BANDS][4];     /* SVF coefficients */
     double phase_inc;
     /* state */
-    double ic1[BK_SPECTRAL_DRIFT_BANDS], ic2[BK_SPECTRAL_DRIFT_BANDS];
+    double svf_s[BK_SPECTRAL_DRIFT_BANDS][2];   /* SVF state */
     double phase;
 } bk_spectral_drift;
 

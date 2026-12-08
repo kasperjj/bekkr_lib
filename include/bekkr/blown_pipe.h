@@ -3,38 +3,53 @@
  *
  * Copyright (c) 2026 Kasper Jeppe Jeppesen. MIT License, see LICENSE.
  *
- * A breath-driven tube: flute, recorder, clarinet and brassy tones,
- * with breath noise in the sound and a voice that sputters or overblows
- * when pushed. Breath sets the blowing pressure; embouchure sets how
- * sharply the reed or jet responds (soft is flute-like, hard is
- * clarinet- or brass-like); damping darkens the tube. Sustains while
+ * An air jet blown across a pipe: flute, recorder and pan-pipe tones
+ * through to hollow, reedy, clarinet-like ones, with breath noise in
+ * the sound. Breath is how hard you blow: louder, noisier and a little
+ * brighter. Embouchure is how the jet meets the edge: low aims it off
+ * centre for a soft, breathy flute with even harmonics; high centres it
+ * and drives it hard for a hollow, square, reedy tone of odd harmonics.
+ * Damping darkens the pipe. Velocity scales the breath. Sustains while
  * the note is held. Generator: no input, mono output; silent until the
  * first note.
  *
- * Topology: one delay loop of one period (the tube), closed by a
- * one-pole damping lowpass, a fixed 0.999 round-trip gain and a
- * fractional-delay allpass (tuning as in Jaffe–Smith). While the note
- * is held, a jet term 0.4 · tanh(sharpness · (0.7 · breath · noise +
- * 0.6 · tube)) is added to what is written back: turbulent breath plus
- * feedback from the tube, so the jet locks to the tube's resonance. A
- * 1 Hz DC blocker in the loop keeps the tube from latching onto a DC
- * offset. The output is the tube signal scaled by 0.1, through a peak
- * limiter (ceiling 0.99, fast attack, ~150 ms release): the jet keeps
- * pumping energy in, so held notes grow loud, and the limiter rides
- * them down. Breath noise is drawn from a per-instance generator,
- * re-seeded on reset.
+ * Topology: a digital waveguide flute after Cook. A bore delay line
+ * (one period round trip) is closed by an open-end reflection with a
+ * loss g < 1, a damping lowpass and a DC blocker. Half of the returning
+ * wave goes straight back into the bore; the other half disturbs the
+ * jet, which travels for half a period (a jet delay line with a gentle
+ * lowpass), then is deflected into or out of the pipe by a saturating
+ * sigmoid, offset by the embouchure, scaled by the breath, and fed back
+ * into the bore together with breath turbulence. The jet's gain is set
+ * relative to the loop's own losses at the played pitch, so every note
+ * and setting speaks, in tune and at the same strength; the sigmoid
+ * saturates at the breath level and the passive loop loses energy every
+ * round trip, so the output is bounded by design: peaks stay below
+ * about ±1 at breath and velocity 1, with no limiter.
  *
- * Notes: note_on clears the tube and starts blowing at the new pitch
- * (fixed until the next note); note_off stops the breath and the tube
- * rings out. Velocity is ignored.
+ * The DC blocker is part of the model, not a patch: an off-centre jet
+ * rectifies part of the oscillation into a steady flow, and an open
+ * pipe cannot hold a static pressure, so the open end must reflect no
+ * DC (Cook's flute has the same blocker). Without it that steady
+ * component would accumulate in the loop. Its phase is compensated in
+ * the bore length, so it does not detune low notes.
  *
- * Memory: the delay line lives in memory you provide; ask
- * bk_blown_pipe_memory_size() (16 KB at 44.1 kHz, enough for notes down
- * to about 11 Hz).
+ * Notes: note_on starts blowing at the new pitch; on a note already
+ * sounding it changes pitch legato. note_off stops the breath over
+ * ~20 ms and the pipe falls silent (60 dB in 0.15 .. 0.3 s, depending
+ * on damping).
+ *
+ * Memory: the delay lines live in memory you provide; ask
+ * bk_blown_pipe_memory_size() (about 33 KB at 44.1 kHz, enough for
+ * notes down to about 11 Hz).
  *
  * References:
- *   D. A. Jaffe and J. O. Smith, "Extensions of the Karplus-Strong
- *   plucked-string algorithm", Computer Music Journal 7(2), 1983.
+ *   P. R. Cook, "Real Sound Synthesis for Interactive Applications",
+ *   A K Peters, 2002 (waveguide flute: jet and bore delays).
+ *   J. O. Smith, "Physical modeling using digital waveguides",
+ *   Computer Music Journal 16(4), 1992.
+ *   N. H. Fletcher and T. D. Rossing, "The Physics of Musical
+ *   Instruments", 2nd ed., Springer, 1998 (jet offset and harmonics).
  *
  * Example:
  *   size_t size = bk_blown_pipe_memory_size(48000.0f);
@@ -57,51 +72,56 @@ extern "C" {
 
 typedef enum bk_blown_pipe_param {
     BK_BLOWN_PIPE_BREATH = 0,   /* 0 .. 1, default 0.6: blowing pressure */
-    BK_BLOWN_PIPE_EMBOUCHURE,   /* 0 .. 1, default 0.4: reed/jet sharpness */
+    BK_BLOWN_PIPE_EMBOUCHURE,   /* 0 .. 1, default 0.4: soft/breathy .. hard/reedy */
     BK_BLOWN_PIPE_DAMPING,      /* 0 .. 1, default 0.3: high-frequency loss */
     BK_BLOWN_PIPE_NUM_PARAMS
 } bk_blown_pipe_param;
 
-/* The delay loop shared by the string and pipe models. Private. */
-#ifndef BK_STRING_LOOP_DEFINED
-#define BK_STRING_LOOP_DEFINED
-typedef struct bk_string_loop {
+/* Fractional delay line shared by the waveguide voices. Private. */
+#ifndef BK_VOICE_DELAY_DEFINED
+#define BK_VOICE_DELAY_DEFINED
+typedef struct bk_voice_delay {
     float *buf;
-    int    cap;      /* buffer length */
-    int    pos;      /* read/write head */
-    int    period;   /* integer loop length; 0 = silent */
-    double frac;     /* fractional part realised by the allpass, 0 .. 1.5 */
-    double lp;       /* damping lowpass state */
-    double ap_x, ap_y;
-} bk_string_loop;
+    int    len;
+    int    w;
+} bk_voice_delay;
 #endif
 
 typedef struct bk_blown_pipe {
     float  params[BK_BLOWN_PIPE_NUM_PARAMS];
     double sample_rate;
     /* derived */
-    double damp_coef, sharpness;
-    double dc_coef, lim_atk, lim_rel;
+    double noise_gain, margin, offset, jet_bias, harmonics, gain_held, t60_free;
+    double env_coef, gain_coef, dc_coef;
+    double lp_coef, jlp_coef, bore_len, jet_len, jet_gain, gain_free;   /* per pitch */
     /* state */
-    bk_string_loop loop;
-    uint32_t rng;
-    double note_freq;      /* 0 = no note yet */
-    int    pending;        /* restart the tube on the next tick */
-    int    active;         /* breath on */
+    bk_voice_delay bore, jet;
+    uint32_t seed, rng;
+    double lp;             /* end-reflection lowpass */
+    double jlp;            /* jet lowpass */
     double dc_x, dc_y;     /* in-loop DC blocker */
-    double lim_gain;       /* output limiter */
+    double note_freq;      /* 0 = no note yet */
+    double velocity;
+    double breath;         /* smoothed blowing pressure */
+    double gain;           /* smoothed loop gain */
+    int    active;         /* breath on */
 } bk_blown_pipe;
 
 size_t bk_blown_pipe_memory_size(float sample_rate);
 bk_status bk_blown_pipe_init(bk_blown_pipe *p, float sample_rate,
                              void *memory, size_t memory_size);
-/* Silence the tube, forget the note and re-seed the breath noise. */
+/* Silence the pipe, forget the note and restart the breath noise from
+ * the seed. */
 void  bk_blown_pipe_reset(bk_blown_pipe *p);
+/* Seed the breath noise (0 = default). The sequence restarts from it
+ * now and on every reset. */
+void  bk_blown_pipe_seed(bk_blown_pipe *p, uint32_t seed);
 void  bk_blown_pipe_set_param(bk_blown_pipe *p, int param, float value);
 float bk_blown_pipe_get_param(const bk_blown_pipe *p, int param);
-/* Start blowing at `frequency` Hz. Velocity is ignored. */
+/* Start blowing at `frequency` Hz (legato if a note is sounding).
+ * `velocity` 0 .. 1 scales the breath. */
 void  bk_blown_pipe_note_on(bk_blown_pipe *p, float frequency, float velocity);
-/* Stop the breath; the tube rings out. */
+/* Stop the breath; the pipe falls silent. */
 void  bk_blown_pipe_note_off(bk_blown_pipe *p);
 float bk_blown_pipe_tick(bk_blown_pipe *p);
 void  bk_blown_pipe_process(bk_blown_pipe *p, float *out, int frames);

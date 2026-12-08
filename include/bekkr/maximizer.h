@@ -56,11 +56,6 @@ typedef enum bk_maximizer_param {
     BK_MAXIMIZER_NUM_PARAMS
 } bk_maximizer_param;
 
-/* Biquad state x1, x2, y1, y2. Private. */
-typedef struct bk_maximizer_biquad {
-    double x1, x2, y1, y2;
-} bk_maximizer_biquad;
-
 typedef struct bk_maximizer {
     float  params[BK_MAXIMIZER_NUM_PARAMS];
     double sample_rate;
@@ -68,7 +63,7 @@ typedef struct bk_maximizer {
     double drive_lin, ceiling_lin, rel_coef;
     double attack_step;     /* 6 / lookahead */
     double lufs_coef;
-    double pre_b[3], pre_a[2], rlb_a[2];   /* K-weighting at this rate */
+    double kw_pre_c[5], kw_rlb_c[5];   /* K-weighting biquads at this rate */
     /* lookahead lines (host memory) */
     float *buf_l, *buf_r, *gain_targets;
     int    lookahead;
@@ -76,7 +71,7 @@ typedef struct bk_maximizer {
     /* runtime state */
     double current_gain;
     double tp_x[2][3];
-    bk_maximizer_biquad kw_pre[2], kw_rlb[2];
+    double kw_pre[2][2], kw_rlb[2][2];  /* [channel] */
     double lufs_ms;
 } bk_maximizer;
 

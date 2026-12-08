@@ -10,7 +10,7 @@
  */
 #include <string.h>
 
-#include "filters_shared.h"
+#include "dsp_filter.h"
 #include "bekkr/formant_filter.h"
 
 static const bk_param_info k_params[BK_FORMANT_FILTER_NUM_PARAMS] = {
@@ -34,7 +34,7 @@ static void update_derived(bk_formant_filter *f) {
     double inv_q = 1.0 / (double)f->params[BK_FORMANT_FILTER_Q];
     for (int i = 0; i < 2; i++) {
         double hz = f->params[BK_FORMANT_FILTER_FORMANT1 + i];
-        flt_svf_make(f->coef[i], flt_svf_g(hz, f->sample_rate, 0.45), inv_q);
+        dsp_svf_make(f->coef[i], dsp_svf_g(hz, f->sample_rate, 0.45), inv_q);
     }
 }
 
@@ -67,8 +67,8 @@ float bk_formant_filter_tick(bk_formant_filter *f, float input) {
     double wet = 0.0;
     for (int i = 0; i < 2; i++) {
         double v1, v2;
-        flt_svf_tick(f->coef[i], f->ic[i], in, &v1, &v2);
-        wet += v1 * f->coef[i][FLT_SVF_K];   /* Q-normalised bandpass */
+        dsp_svf_tick(f->coef[i], f->ic[i], in, &v1, &v2);
+        wet += v1 * f->coef[i][DSP_SVF_K];   /* Q-normalised bandpass */
     }
     double mix = f->params[BK_FORMANT_FILTER_MIX];
     return (float)(in * (1.0 - mix) + wet * mix);

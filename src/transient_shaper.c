@@ -6,18 +6,18 @@
  * Param mapping: the original -100..100 attack/sustain and 0..100
  * grit/crackle are divided by 100. The original drew crackle timing from
  * the C library's global rand(); here each instance has its own
- * generator (the classic 15-bit LCG), reseeded on reset so a given
- * input always crackles the same way.
+ * generator (dsp_rng.h, used with the same modulo arithmetic), reseeded
+ * on reset so a given input always crackles the same way.
  */
 #include <string.h>
 
 #include "internal.h"
+#include "dsp_rng.h"
 #include "bekkr/transient_shaper.h"
 
 #define FAST_ATK_S 0.002
 #define SLOW_ATK_S 0.080
 #define REL_S      0.150
-#define RNG_SEED   12345u
 
 static const bk_param_info k_params[BK_TRANSIENT_SHAPER_NUM_PARAMS] = {
     { "attack", "Attack", "",
@@ -38,12 +38,6 @@ static const bk_param_info k_params[BK_TRANSIENT_SHAPER_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.0f, 0, NULL },
 };
 
-/* 0 .. 32767, like the classic rand(). */
-static inline int rng_next(bk_transient_shaper *t) {
-    t->rng = t->rng * 1103515245u + 12345u;
-    return (int)((t->rng >> 16) & 0x7FFFu);
-}
-
 bk_status bk_transient_shaper_init(bk_transient_shaper *t, float sample_rate) {
     if (!t || !(sample_rate > 0.0f)) return BK_ERR_ARGUMENT;
     memset(t, 0, sizeof(*t));
@@ -59,7 +53,12 @@ bk_status bk_transient_shaper_init(bk_transient_shaper *t, float sample_rate) {
 void bk_transient_shaper_reset(bk_transient_shaper *t) {
     t->env_fast = t->env_slow = 0.0;
     t->crackle_wait = 0;
-    t->rng = RNG_SEED;
+    t->rng = dsp_rng_seed(t->seed);
+}
+
+void bk_transient_shaper_seed(bk_transient_shaper *t, uint32_t seed) {
+    t->seed = seed;
+    t->rng = dsp_rng_seed(seed);
 }
 
 void bk_transient_shaper_set_param(bk_transient_shaper *t, int param, float value) {
@@ -113,11 +112,11 @@ float bk_transient_shaper_tick(bk_transient_shaper *t, float input) {
             double rate = crackle_n * crackle_n * 400.0;
             if (rate < 1.0) rate = 1.0;
             double avg_interval = t->sample_rate / rate;
-            double r = (double)(rng_next(t) % 1000 + 1) / 1000.0;
+            double r = (double)(dsp_rng_31(&t->rng) % 1000 + 1) / 1000.0;
             t->crackle_wait = (int)(avg_interval * (-log(r)));
             if (t->crackle_wait < 1) t->crackle_wait = 1;
-            double sign = (rng_next(t) & 1) ? 1.0 : -1.0;
-            double mag = sustain_n * (0.3 + 0.7 * ((double)(rng_next(t) % 1000) / 1000.0));
+            double sign = (dsp_rng_31(&t->rng) & 1) ? 1.0 : -1.0;
+            double mag = sustain_n * (0.3 + 0.7 * ((double)(dsp_rng_31(&t->rng) % 1000) / 1000.0));
             shaped += sign * mag * crackle_n;
         }
         t->crackle_wait--;
@@ -146,6 +145,9 @@ static void  g_set(void *u, int p, float v) {
 static float g_get(const void *u, int p) {
     return bk_transient_shaper_get_param((const bk_transient_shaper *)u, p);
 }
+static void  g_seed(void *u, uint32_t seed) {
+    bk_transient_shaper_seed((bk_transient_shaper *)u, seed);
+}
 static void  g_process(void *u, const float *const *in, float *const *out, int n) {
     bk_transient_shaper_process((bk_transient_shaper *)u, in[0], out[0], n);
 }
@@ -169,4 +171,5 @@ const bk_unit_class bk_transient_shaper_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .seed = g_seed,
 };

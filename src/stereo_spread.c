@@ -9,7 +9,7 @@
  */
 #include <string.h>
 
-#include "internal.h"
+#include "dsp_delay.h"
 #include "bekkr/stereo_spread.h"
 
 #define LINE_LEN_REF 768   /* samples at 44.1 kHz; longest delay ~745 */
@@ -57,12 +57,12 @@ bk_status bk_stereo_spread_init(bk_stereo_spread *s, float sample_rate, void *me
     if (memory_size < bk_stereo_spread_memory_size(sample_rate)) return BK_ERR_MEMORY_SIZE;
     memset(s, 0, sizeof(*s));
     s->sample_rate = sample_rate;
-    s->line_len = bk_scale_len(LINE_LEN_REF, sample_rate);
+    int len = bk_scale_len(LINE_LEN_REF, sample_rate);
     bk_arena arena = { (unsigned char *)memory, memory_size };
     for (int c = 0; c < 2; c++)
         for (int i = 0; i < BK_STEREO_SPREAD_STAGES; i++)
-            s->lines[c][i].buf = (float *)bk_arena_take(&arena,
-                (size_t)s->line_len * sizeof(float));
+            dsp_line_init(&s->lines[c][i],
+                          (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)), len);
     for (int i = 0; i < BK_STEREO_SPREAD_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
     update_derived(s);
     bk_stereo_spread_reset(s);
@@ -71,10 +71,7 @@ bk_status bk_stereo_spread_init(bk_stereo_spread *s, float sample_rate, void *me
 
 void bk_stereo_spread_reset(bk_stereo_spread *s) {
     for (int c = 0; c < 2; c++)
-        for (int i = 0; i < BK_STEREO_SPREAD_STAGES; i++) {
-            memset(s->lines[c][i].buf, 0, (size_t)s->line_len * sizeof(float));
-            s->lines[c][i].pos = 0;
-        }
+        for (int i = 0; i < BK_STEREO_SPREAD_STAGES; i++) dsp_line_clear(&s->lines[c][i]);
     s->bass_lp = 0.0;
 }
 
@@ -89,30 +86,14 @@ float bk_stereo_spread_get_param(const bk_stereo_spread *s, int param) {
     return s->params[param];
 }
 
-/* Schroeder allpass with a linearly interpolated fractional delay. */
-static inline double line_ap(bk_stereo_spread_line *ln, int len, double in, double delay) {
-    int whole = (int)delay;
-    double tap = (double)ln->pos - (double)whole - (delay - (double)whole);
-    while (tap < 0.0) tap += (double)len;
-    while (tap >= (double)len) tap -= (double)len;
-    int i0 = (int)floor(tap);
-    int i1 = i0 + 1; if (i1 >= len) i1 = 0;
-    double f = tap - (double)i0;
-    double v = (1.0 - f) * (double)ln->buf[i0] + f * (double)ln->buf[i1];
-    double w = in + AP_GAIN * v;
-    ln->buf[ln->pos] = (float)w;
-    if (++ln->pos >= len) ln->pos = 0;
-    return -AP_GAIN * w + v;
-}
-
 void bk_stereo_spread_tick(bk_stereo_spread *s, float *l, float *r) {
     double in_l = *l, in_r = *r;
     double mid = (in_l + in_r) * 0.5;
 
     double a = mid, b = mid;
     for (int i = 0; i < BK_STEREO_SPREAD_STAGES; i++) {
-        a = line_ap(&s->lines[0][i], s->line_len, a, s->len[0][i]);
-        b = line_ap(&s->lines[1][i], s->line_len, b, s->len[1][i]);
+        a = dsp_line_ap_mod(&s->lines[0][i], a, AP_GAIN, s->len[0][i]);
+        b = dsp_line_ap_mod(&s->lines[1][i], b, AP_GAIN, s->len[1][i]);
     }
     double d = 0.5 * (a - b);
 

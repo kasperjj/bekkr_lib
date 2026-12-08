@@ -19,7 +19,7 @@ static const bk_unit_class *const k_units[] = {
     &bk_phase_distortion_class,
     &bk_pulse_osc_class,
     &bk_sub_osc_class,
-    &bk_supersaw_class,
+    &bk_saw_stack_class,
     &bk_blown_pipe_class,
     &bk_bowed_string_class,
     &bk_fm_voice_class,

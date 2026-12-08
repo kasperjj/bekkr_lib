@@ -16,7 +16,8 @@
  */
 #include <string.h>
 
-#include "buffer_shared.h"
+#include "internal.h"
+#include "dsp_rng.h"
 #include "bekkr/granular_scrub.h"
 
 #define BUF_LEN_REF 88200.0   /* 2 s at 44.1 kHz */
@@ -76,7 +77,6 @@ bk_status bk_granular_scrub_init(bk_granular_scrub *s, float sample_rate, void *
     s->sample_rate = sample_rate;
     s->buf = (float *)memory;
     s->buf_len = bk_scale_len(BUF_LEN_REF, sample_rate);
-    s->seed = 1;
     for (int i = 0; i < BK_GRANULAR_SCRUB_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
     update_derived(s);
     /* A fresh instance always starts with a clean buffer. */
@@ -93,12 +93,12 @@ void bk_granular_scrub_reset(bk_granular_scrub *s) {
     }
     memset(s->grains, 0, sizeof(s->grains));
     s->clock = 0;
-    s->rng = bk_buf_rand_seed(s->seed);
+    s->rng = dsp_rng_seed(s->seed);
 }
 
 void bk_granular_scrub_seed(bk_granular_scrub *s, uint32_t seed) {
     s->seed = seed;
-    s->rng = bk_buf_rand_seed(seed);
+    s->rng = dsp_rng_seed(seed);
 }
 
 void bk_granular_scrub_set_param(bk_granular_scrub *s, int param, float value) {
@@ -130,7 +130,7 @@ float bk_granular_scrub_tick(bk_granular_scrub *s, float input) {
         for (int g = 0; g < BK_GRANULAR_NUM_GRAINS; g++) {
             bk_granular_grain *gr = &s->grains[g];
             if (gr->active) continue;
-            double r = ((double)bk_buf_rand(&s->rng) / (double)BK_BUF_RAND_MAX) - 0.5;
+            double r = dsp_rng_unit(&s->rng) - 0.5;
             double start = center + r * 2.0 * s->scatter_max;
             while (start < 0.0) start += dlen;
             while (start >= dlen) start -= dlen;
@@ -189,6 +189,9 @@ static void  g_set(void *u, int p, float v) {
 static float g_get(const void *u, int p) {
     return bk_granular_scrub_get_param((const bk_granular_scrub *)u, p);
 }
+static void  g_seed(void *u, uint32_t seed) {
+    bk_granular_scrub_seed((bk_granular_scrub *)u, seed);
+}
 static void  g_process(void *u, const float *const *in, float *const *out, int n) {
     bk_granular_scrub_process((bk_granular_scrub *)u, in[0], out[0], n);
 }
@@ -212,4 +215,5 @@ const bk_unit_class bk_granular_scrub_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .seed = g_seed,
 };

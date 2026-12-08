@@ -12,7 +12,9 @@
  */
 #include <string.h>
 
-#include "buffer_shared.h"
+#include "granular_common.h"
+#include "dsp_rng.h"
+#include "bekkr/granular.h"
 
 #define BUF_LEN_REF 88200.0   /* 2 s at 44.1 kHz */
 
@@ -80,7 +82,6 @@ bk_status bk_granular_init(bk_granular *g, float sample_rate, void *memory, size
     g->sample_rate = sample_rate;
     g->buf = (float *)memory;
     g->buf_len = bk_scale_len(BUF_LEN_REF, sample_rate);
-    g->seed = 1;
     for (int i = 0; i < BK_GRANULAR_NUM_PARAMS; i++) g->params[i] = k_params[i].def;
     update_derived(g);
     bk_granular_reset(g);
@@ -92,12 +93,12 @@ void bk_granular_reset(bk_granular *g) {
     memset(g->grains, 0, sizeof(g->grains));
     g->write = 0;
     g->clock = 0;
-    g->rng = bk_buf_rand_seed(g->seed);
+    g->rng = dsp_rng_seed(g->seed);
 }
 
 void bk_granular_seed(bk_granular *g, uint32_t seed) {
     g->seed = seed;
-    g->rng = bk_buf_rand_seed(seed);
+    g->rng = dsp_rng_seed(seed);
 }
 
 void bk_granular_set_param(bk_granular *g, int param, float value) {
@@ -124,7 +125,7 @@ float bk_granular_tick(bk_granular *g, float input) {
             gr->phase = 0.0;
             gr->length = g->grain_len;
 
-            double pos_jit = (((double)(bk_buf_rand(&g->rng) % 2001) - 1000.0) / 1000.0)
+            double pos_jit = (((double)(dsp_rng_31(&g->rng) % 2001) - 1000.0) / 1000.0)
                              * jit * (double)g->delay_samples * 0.5;
             int read_offset = g->delay_samples + (int)pos_jit;
             if (read_offset < 1) read_offset = 1;
@@ -133,16 +134,16 @@ float bk_granular_tick(bk_granular *g, float input) {
             while (start < 0) start += len;
             gr->pos = (double)start;
 
-            double pitch_jit = (((double)(bk_buf_rand(&g->rng) % 2001) - 1000.0) / 1000.0)
+            double pitch_jit = (((double)(dsp_rng_31(&g->rng) % 2001) - 1000.0) / 1000.0)
                                * jit * 7.0;
             gr->pitch = g->base_ratio * pow(2.0, pitch_jit / 12.0);
-            gr->amp = 0.7 + ((double)(bk_buf_rand(&g->rng) % 1000) / 1000.0) * 0.3;
+            gr->amp = 0.7 + ((double)(dsp_rng_31(&g->rng) % 1000) / 1000.0) * 0.3;
             break;
         }
     }
     g->clock--;
 
-    double wet = bk_buf_grains_sum(g->grains, BK_GRANULAR_NUM_GRAINS, g->buf, len, NULL);
+    double wet = bk_grains_sum(g->grains, BK_GRANULAR_NUM_GRAINS, g->buf, len, NULL);
     if (g->overlap > 0.5) wet /= sqrt(g->overlap * 2.0);
 
     double fbk = (double)g->params[BK_GRANULAR_FEEDBACK] * 0.92;
@@ -165,6 +166,7 @@ static bk_status g_init(void *u, float sr, void *mem, size_t size) {
 static void  g_reset(void *u) { bk_granular_reset((bk_granular *)u); }
 static void  g_set(void *u, int p, float v) { bk_granular_set_param((bk_granular *)u, p, v); }
 static float g_get(const void *u, int p) { return bk_granular_get_param((const bk_granular *)u, p); }
+static void  g_seed(void *u, uint32_t seed) { bk_granular_seed((bk_granular *)u, seed); }
 static void  g_process(void *u, const float *const *in, float *const *out, int n) {
     bk_granular_process((bk_granular *)u, in[0], out[0], n);
 }
@@ -188,4 +190,5 @@ const bk_unit_class bk_granular_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .seed = g_seed,
 };

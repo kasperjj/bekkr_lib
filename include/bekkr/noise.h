@@ -9,8 +9,9 @@
  * or run it through a filter for wind, breath and tuned-noise effects.
  * Generator: no input, mono output. It takes no notes.
  *
- * Topology: uniform white noise from a per-instance generator (seeded
- * identically on every init and reset, so output is reproducible).
+ * Topology: uniform white noise from a per-instance xorshift generator.
+ * It restarts from its seed on every reset, so output is reproducible;
+ * give instances different seeds (bk_noise_seed) to decorrelate them.
  * Pink: three parallel leaky integrators plus a direct term (an
  * "economy" pinking filter). Brown: one leaky integrator. Poles are
  * rescaled with the sample rate so the spectrum's corners hold; at
@@ -57,14 +58,17 @@ typedef struct bk_noise {
     double pink_pole[3], pink_gain[3];
     double brown_pole, brown_gain;
     /* state */
-    uint32_t rng;
+    uint32_t seed, rng;
     double pink[3];
     double brown;
 } bk_noise;
 
 bk_status bk_noise_init(bk_noise *n, float sample_rate);
-/* Clear the filters and re-seed the generator. */
+/* Clear the filters and restart the noise sequence from the seed. */
 void  bk_noise_reset(bk_noise *n);
+/* Seed the generator (0 = default). The sequence restarts from it now
+ * and on every reset. */
+void  bk_noise_seed(bk_noise *n, uint32_t seed);
 void  bk_noise_set_param(bk_noise *n, int param, float value);
 float bk_noise_get_param(const bk_noise *n, int param);
 float bk_noise_tick(bk_noise *n);

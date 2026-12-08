@@ -14,7 +14,8 @@
  */
 #include <string.h>
 
-#include "dynamics_shared.h"
+#include "dynamics_common.h"
+#include "dsp_filter.h"
 #include "bekkr/dynamic_eq.h"
 
 #define KNEE_DB 6.0
@@ -51,19 +52,7 @@ static void update_derived(bk_dynamic_eq *e) {
     e->alpha = sin(omega) / (2.0 * (double)e->params[BK_DYNAMIC_EQ_Q]);
 
     /* Constant 0 dB peak bandpass for the detector. */
-    double a0 = 1.0 + e->alpha;
-    e->bp[0] = e->alpha / a0;
-    e->bp[1] = 0.0;
-    e->bp[2] = -e->alpha / a0;
-    e->bp[3] = -2.0 * e->cos_w / a0;
-    e->bp[4] = (1.0 - e->alpha) / a0;
-}
-
-static inline double biquad(double x, const double *c, double *st) {
-    double y = c[0] * x + c[1] * st[0] + c[2] * st[1] - c[3] * st[2] - c[4] * st[3];
-    st[1] = st[0]; st[0] = x;
-    st[3] = st[2]; st[2] = y;
-    return y;
+    dsp_biquad_design(e->bp, DSP_BQ_BANDPASS, e->cos_w, e->alpha, 1.0);
 }
 
 bk_status bk_dynamic_eq_init(bk_dynamic_eq *e, float sample_rate) {
@@ -101,8 +90,8 @@ void bk_dynamic_eq_tick(bk_dynamic_eq *e, float *l, float *r) {
     double in_l = (double)*l, in_r = (double)*r;
 
     /* Detector: stereo-linked peak of the band-passed signal. */
-    double bp_l = biquad(in_l, e->bp, e->bp_state[0]);
-    double bp_r = biquad(in_r, e->bp, e->bp_state[1]);
+    double bp_l = dsp_biquad_tick(e->bp, e->bp_state[0], in_l);
+    double bp_r = dsp_biquad_tick(e->bp, e->bp_state[1], in_r);
     double peak = fabs(bp_l);
     if (fabs(bp_r) > peak) peak = fabs(bp_r);
     double coeff = (peak > e->env) ? e->atk_coef : e->rel_coef;
@@ -116,17 +105,11 @@ void bk_dynamic_eq_tick(bk_dynamic_eq *e, float *l, float *r) {
 
     /* Peaking EQ with gain -gr_db, recomputed per sample so the cut
      * follows the detector without zipper noise. */
-    double A = pow(10.0, -gr_db / 40.0);
-    double a0 = 1.0 + e->alpha / A;
-    double pk[5];
-    pk[0] = (1.0 + e->alpha * A) / a0;
-    pk[1] = -2.0 * e->cos_w / a0;
-    pk[2] = (1.0 - e->alpha * A) / a0;
-    pk[3] = -2.0 * e->cos_w / a0;
-    pk[4] = (1.0 - e->alpha / A) / a0;
+    double pk[DSP_BQ_NCOEF];
+    dsp_biquad_design(pk, DSP_BQ_PEAK, e->cos_w, e->alpha, pow(10.0, -gr_db / 40.0));
 
-    *l = (float)biquad(in_l, pk, e->pk_state[0]);
-    *r = (float)biquad(in_r, pk, e->pk_state[1]);
+    *l = (float)dsp_biquad_tick(pk, e->pk_state[0], in_l);
+    *r = (float)dsp_biquad_tick(pk, e->pk_state[1], in_r);
 }
 
 void bk_dynamic_eq_process(bk_dynamic_eq *e, const float *in_l, const float *in_r,

@@ -4,9 +4,8 @@
  * Copyright (c) 2026 Kasper Jeppe Jeppesen. MIT License, see LICENSE.
  *
  * Param mapping from the original knobs: color 0/1/2 as before; level
- * l (0..100) → l / 100. The original drew white noise from the C
- * library's rand(); here a per-instance xorshift generator feeds the
- * same 2001-step grid. The final 0.3 is kept: it is what balances the
+ * l (0..100) → l / 100. White noise comes from the shared xorshift
+ * generator (dsp_rng.h), uniform in [-1, 1). The final 0.3 is kept: it is what balances the
  * three colors (brown alone would otherwise peak well past ±1).
  *
  * Sample-rate scaling: each leaky integrator's pole p (tuned at
@@ -16,7 +15,8 @@
  */
 #include <string.h>
 
-#include "voices_shared.h"
+#include "dsp_rng.h"
+#include "internal.h"
 #include "bekkr/noise.h"
 
 static const double k_pink_pole[3] = { 0.99765, 0.96300, 0.57000 };
@@ -59,9 +59,14 @@ bk_status bk_noise_init(bk_noise *n, float sample_rate) {
 }
 
 void bk_noise_reset(bk_noise *n) {
-    n->rng = BKV_SEED;
+    n->rng = dsp_rng_seed(n->seed);
     memset(n->pink, 0, sizeof(n->pink));
     n->brown = 0.0;
+}
+
+void bk_noise_seed(bk_noise *n, uint32_t seed) {
+    n->seed = seed;
+    n->rng = dsp_rng_seed(seed);
 }
 
 void bk_noise_set_param(bk_noise *n, int param, float value) {
@@ -75,7 +80,7 @@ float bk_noise_get_param(const bk_noise *n, int param) {
 }
 
 float bk_noise_tick(bk_noise *n) {
-    double w = bkv_white(&n->rng);
+    double w = dsp_rng_bipolar(&n->rng);
     double out;
     switch ((int)n->params[BK_NOISE_COLOR]) {
     case BK_NOISE_PINK:
@@ -111,6 +116,7 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     (void)in;
     bk_noise_process((bk_noise *)u, out[0], n);
 }
+static void  g_seed(void *u, uint32_t seed) { bk_noise_seed((bk_noise *)u, seed); }
 
 const bk_unit_class bk_noise_class = {
     .id = "noise",
@@ -131,4 +137,5 @@ const bk_unit_class bk_noise_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .seed = g_seed,
 };

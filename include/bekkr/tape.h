@@ -17,8 +17,9 @@
  * mostly 8 Hz-lowpassed noise) → dry/wet mix. The saturation path has
  * one sample of latency, even at drive 0.
  *
- * Randomness: the scrape noise comes from a per-instance xorshift
- * generator; bk_tape_seed() changes it, reset rewinds it.
+ * Randomness: the scrape noise comes from a per-instance generator, so
+ * renders are repeatable; bk_tape_seed() picks the sequence and reset
+ * restarts it.
  *
  * Memory: the delay line lives in memory you provide; ask
  * bk_tape_memory_size() (about 16 KB at 44.1 kHz).
@@ -56,7 +57,7 @@ typedef struct bk_tape {
     double drive_gain, bias, tb, inorm;
     double lp_alpha;
     double scrape_k, scrape_gain;
-    double os_b[3], os_a[2];   /* decimation lowpass */
+    double os_c[5];            /* decimation lowpass */
     /* state */
     float *buf_l, *buf_r;
     int    buf_len;
@@ -72,7 +73,8 @@ typedef struct bk_tape {
 size_t bk_tape_memory_size(float sample_rate);
 bk_status bk_tape_init(bk_tape *t, float sample_rate, void *memory, size_t memory_size);
 void  bk_tape_reset(bk_tape *t);
-/* Seed the scrape noise (default 0x9E3779B9; 0 also means default). */
+/* Seed the scrape noise: the sequence restarts from `seed` now and at
+ * every reset. 0 selects the default seed. */
 void  bk_tape_seed(bk_tape *t, uint32_t seed);
 void  bk_tape_set_param(bk_tape *t, int param, float value);
 float bk_tape_get_param(const bk_tape *t, int param);

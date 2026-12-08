@@ -16,7 +16,7 @@
  */
 #include <string.h>
 
-#include "voices_shared.h"
+#include "voice_common.h"
 #include "bekkr/sub_osc.h"
 
 static const bk_param_info k_params[BK_SUB_OSC_NUM_PARAMS] = {
@@ -45,8 +45,8 @@ static void update_target(bk_sub_osc *s) {
 }
 
 static void update_derived(bk_sub_osc *s) {
-    s->glide_coef = bkv_glide_coef(s->params[BK_SUB_OSC_GLIDE], s->sample_rate);
-    s->bend_mult = bkv_semitones(s->params[BK_SUB_OSC_BEND]);
+    s->glide_coef = voice_glide_coef(s->params[BK_SUB_OSC_GLIDE], s->sample_rate);
+    s->bend_mult = voice_semitones(s->params[BK_SUB_OSC_BEND]);
     /* Envelope coefficients voiced at 44.1 kHz. */
     s->atk_coef = bk_onepole_rescale(0.005, s->sample_rate);
     s->rel_coef = bk_onepole_rescale(0.0005, s->sample_rate);
@@ -98,7 +98,7 @@ void bk_sub_osc_note_off(bk_sub_osc *s) {
 }
 
 float bk_sub_osc_tick(bk_sub_osc *s) {
-    s->freq = bkv_glide(s->freq, s->target, s->glide_coef);
+    s->freq = voice_glide(s->freq, s->target, s->glide_coef);
     if (s->freq < 1.0 && s->env < 0.0001) return 0.0f;
 
     double diff = s->env_target - s->env;

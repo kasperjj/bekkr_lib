@@ -6,7 +6,7 @@
  * Makes one sound talk like another. Eight bands listen to the
  * modulator and stamp its spectral shape onto the carrier: the
  * modulator's rhythm and articulation, the carrier's timbre. A saw,
- * supersaw or noise carrier vocoded by drums becomes a talking machine;
+ * saw stack or noise carrier vocoded by drums becomes a talking machine;
  * a noise chord shaped by a melodic line becomes a breathing ghost
  * choir. The carrier needs harmonic content to carve: saws, noise and
  * pads work, a pure sine has nothing to give.

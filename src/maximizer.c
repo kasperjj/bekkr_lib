@@ -19,7 +19,7 @@
  */
 #include <string.h>
 
-#include "internal.h"
+#include "dsp_filter.h"
 #include "bekkr/maximizer.h"
 
 #define LOOKAHEAD_REF 256
@@ -49,26 +49,21 @@ static void kweight_coeffs(bk_maximizer *m, double sr) {
     double vh = pow(10.0, g / 20.0);
     double vb = pow(vh, 0.4996667741545416);
     double a0 = 1.0 + k / q + k * k;
-    m->pre_b[0] = (vh + vb * k / q + k * k) / a0;
-    m->pre_b[1] = 2.0 * (k * k - vh) / a0;
-    m->pre_b[2] = (vh - vb * k / q + k * k) / a0;
-    m->pre_a[0] = 2.0 * (k * k - 1.0) / a0;
-    m->pre_a[1] = (1.0 - k / q + k * k) / a0;
+    m->kw_pre_c[DSP_BQ_B0] = (vh + vb * k / q + k * k) / a0;
+    m->kw_pre_c[DSP_BQ_B1] = 2.0 * (k * k - vh) / a0;
+    m->kw_pre_c[DSP_BQ_B2] = (vh - vb * k / q + k * k) / a0;
+    m->kw_pre_c[DSP_BQ_A1] = 2.0 * (k * k - 1.0) / a0;
+    m->kw_pre_c[DSP_BQ_A2] = (1.0 - k / q + k * k) / a0;
 
     f0 = 38.13547087602444;
     q = 0.5003270373238773;
     k = tan(BK_PI * f0 / sr);
     a0 = 1.0 + k / q + k * k;
-    m->rlb_a[0] = 2.0 * (k * k - 1.0) / a0;
-    m->rlb_a[1] = (1.0 - k / q + k * k) / a0;
-}
-
-static inline double biquad(bk_maximizer_biquad *s, double x, double b0, double b1,
-                            double b2, double a1, double a2) {
-    double y = b0 * x + b1 * s->x1 + b2 * s->x2 - a1 * s->y1 - a2 * s->y2;
-    s->x2 = s->x1; s->x1 = x;
-    s->y2 = s->y1; s->y1 = y;
-    return y;
+    m->kw_rlb_c[DSP_BQ_B0] = 1.0;   /* unnormalized numerator, as in the standard */
+    m->kw_rlb_c[DSP_BQ_B1] = -2.0;
+    m->kw_rlb_c[DSP_BQ_B2] = 1.0;
+    m->kw_rlb_c[DSP_BQ_A1] = 2.0 * (k * k - 1.0) / a0;
+    m->kw_rlb_c[DSP_BQ_A2] = (1.0 - k / q + k * k) / a0;
 }
 
 size_t bk_maximizer_memory_size(float sample_rate) {
@@ -152,9 +147,8 @@ void bk_maximizer_tick(bk_maximizer *m, float *l, float *r) {
     double kw[2];
     double ins[2] = { in_l, in_r };
     for (int ch = 0; ch < 2; ch++) {
-        double x = biquad(&m->kw_pre[ch], ins[ch], m->pre_b[0], m->pre_b[1], m->pre_b[2],
-                          m->pre_a[0], m->pre_a[1]);
-        kw[ch] = biquad(&m->kw_rlb[ch], x, 1.0, -2.0, 1.0, m->rlb_a[0], m->rlb_a[1]);
+        double x = dsp_biquad_tick(m->kw_pre_c, m->kw_pre[ch], ins[ch]);
+        kw[ch] = dsp_biquad_tick(m->kw_rlb_c, m->kw_rlb[ch], x);
     }
     m->lufs_ms += m->lufs_coef * (kw[0] * kw[0] + kw[1] * kw[1] - m->lufs_ms);
 

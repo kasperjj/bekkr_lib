@@ -10,7 +10,7 @@
 #include <string.h>
 
 #include "internal.h"
-#include "distortion_shared.h"
+#include "dsp_saturate.h"
 #include "bekkr/bus_drive.h"
 
 static const bk_param_info k_params[BK_BUS_DRIVE_NUM_PARAMS] = {
@@ -32,7 +32,7 @@ bk_status bk_bus_drive_init(bk_bus_drive *d, float sample_rate) {
     if (!d || !(sample_rate > 0.0f)) return BK_ERR_ARGUMENT;
     memset(d, 0, sizeof(*d));
     d->sample_rate = sample_rate;
-    bk_os_tanh_coef(d->lp, sample_rate);
+    dsp_os_tanh_coef(d->lp, sample_rate);
     for (int i = 0; i < BK_BUS_DRIVE_NUM_PARAMS; i++) d->params[i] = k_params[i].def;
     update_derived(d);
     return BK_OK;
@@ -61,7 +61,7 @@ void bk_bus_drive_tick(bk_bus_drive *d, float *l, float *r) {
     double mix = (double)d->params[BK_BUS_DRIVE_MIX];
     double in[2] = { (double)*l, (double)*r };
     for (int ch = 0; ch < 2; ch++) {
-        double wet = bk_os_tanh(d->lp, d->os_hist[ch], d->os_lp[ch],
+        double wet = dsp_os_tanh(d->lp, d->os_hist[ch], d->os_lp[ch],
                                 in[ch], g, 0.0, 0.0, inorm);
         /* Dry delayed by the oversampler's one sample. */
         double dry = d->dry_z[ch];

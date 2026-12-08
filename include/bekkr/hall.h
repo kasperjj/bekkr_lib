@@ -64,12 +64,8 @@ typedef struct bk_hall {
     double lfo_depth;   /* samples */
     double lfo_inc;
     /* lines */
-    float *dly[BK_HALL_LINES];
-    int    dly_len[BK_HALL_LINES];
-    int    dly_pos[BK_HALL_LINES];
-    float *diff[3];
-    int    diff_len[3];
-    int    diff_pos[3];
+    bk_delay_line dly[BK_HALL_LINES];
+    bk_delay_line diff[3];
     /* state */
     double damp[BK_HALL_LINES];
     double lfo_phase;

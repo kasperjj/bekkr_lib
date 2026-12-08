@@ -14,7 +14,7 @@
  */
 #include <string.h>
 
-#include "reverbs_shared.h"
+#include "dsp_delay.h"
 #include "bekkr/spring.h"
 
 static const int k_dly_len[2] = { 4423, 4937 };
@@ -70,8 +70,9 @@ bk_status bk_spring_init(bk_spring *s, float sample_rate, void *memory, size_t m
 
     bk_arena arena = { (unsigned char *)memory, memory_size };
     for (int c = 0; c < 2; c++) {
-        s->dly_len[c] = bk_scale_len(k_dly_len[c], sample_rate);
-        s->dly[c] = (float *)bk_arena_take(&arena, (size_t)s->dly_len[c] * sizeof(float));
+        int len = bk_scale_len(k_dly_len[c], sample_rate);
+        dsp_line_init(&s->dly[c], (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)),
+                      len);
     }
     s->hp_alpha = exp(-BK_TWO_PI * HP_HZ / (double)sample_rate);
 
@@ -83,8 +84,7 @@ bk_status bk_spring_init(bk_spring *s, float sample_rate, void *memory, size_t m
 
 void bk_spring_reset(bk_spring *s) {
     for (int c = 0; c < 2; c++) {
-        memset(s->dly[c], 0, (size_t)s->dly_len[c] * sizeof(float));
-        s->dly_pos[c] = 0;
+        dsp_line_clear(&s->dly[c]);
         for (int i = 0; i < BK_SPRING_STAGES; i++) s->ap_x[c][i] = s->ap_y[c][i] = 0.0;
         s->damp[c] = 0.0;
         s->hp_x[c] = s->hp_y[c] = 0.0;
@@ -120,12 +120,9 @@ static double spring_channel(bk_spring *s, int c, double x) {
         x = y;
     }
 
-    int pos = s->dly_pos[c];
-    double read = (double)s->dly[c][pos];
+    double read = dsp_line_front(&s->dly[c]);
     s->damp[c] = s->damp_alpha * s->damp[c] + (1.0 - s->damp_alpha) * read;
-    s->dly[c][pos] = (float)(x + s->damp[c] * s->decay);
-    if (++pos >= s->dly_len[c]) pos = 0;
-    s->dly_pos[c] = pos;
+    dsp_line_push(&s->dly[c], x + s->damp[c] * s->decay);
     return read;
 }
 

@@ -10,7 +10,7 @@
  */
 #include <string.h>
 
-#include "voices_shared.h"
+#include "voice_common.h"
 #include "bekkr/phase_distortion.h"
 
 static const char *const k_shapes[] = { "saw", "square", "pulse" };
@@ -73,9 +73,9 @@ static double warp(double p, int shape, double amount) {
 }
 
 static void update_derived(bk_phase_distortion *o) {
-    o->glide_coef = bkv_glide_coef(o->params[BK_PHASE_DISTORTION_GLIDE], o->sample_rate);
+    o->glide_coef = voice_glide_coef(o->params[BK_PHASE_DISTORTION_GLIDE], o->sample_rate);
     o->detune_mult = pow(2.0, (double)o->params[BK_PHASE_DISTORTION_DETUNE] / 1200.0);
-    o->bend_mult = bkv_semitones(o->params[BK_PHASE_DISTORTION_BEND]);
+    o->bend_mult = voice_semitones(o->params[BK_PHASE_DISTORTION_BEND]);
 }
 
 bk_status bk_phase_distortion_init(bk_phase_distortion *o, float sample_rate) {
@@ -110,7 +110,7 @@ void bk_phase_distortion_note_on(bk_phase_distortion *o, float frequency, float 
 }
 
 float bk_phase_distortion_tick(bk_phase_distortion *o) {
-    o->freq = bkv_glide(o->freq, o->params[BK_PHASE_DISTORTION_FREQUENCY], o->glide_coef);
+    o->freq = voice_glide(o->freq, o->params[BK_PHASE_DISTORTION_FREQUENCY], o->glide_coef);
 
     double dt = o->freq * o->detune_mult * o->bend_mult / o->sample_rate;
     if (dt > 0.5) dt = 0.5;

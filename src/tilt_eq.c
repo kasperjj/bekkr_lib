@@ -10,7 +10,7 @@
  */
 #include <string.h>
 
-#include "filters_shared.h"
+#include "dsp_filter.h"
 #include "bekkr/tilt_eq.h"
 
 static const bk_param_info k_params[BK_TILT_EQ_NUM_PARAMS] = {
@@ -29,8 +29,8 @@ static const bk_param_info k_params[BK_TILT_EQ_NUM_PARAMS] = {
 static void update_derived(bk_tilt_eq *t) {
     double tilt = t->params[BK_TILT_EQ_TILT];
     double pivot = t->params[BK_TILT_EQ_PIVOT];
-    flt_biquad_make(t->coef[0], FLT_BIQUAD_LOW_SHELF, pivot, 0.7, -tilt / 2.0, t->sample_rate);
-    flt_biquad_make(t->coef[1], FLT_BIQUAD_HIGH_SHELF, pivot, 0.7, tilt / 2.0, t->sample_rate);
+    dsp_biquad_make(t->coef[0], DSP_BQ_LOW_SHELF, pivot, 0.7, -tilt / 2.0, t->sample_rate);
+    dsp_biquad_make(t->coef[1], DSP_BQ_HIGH_SHELF, pivot, 0.7, tilt / 2.0, t->sample_rate);
 }
 
 bk_status bk_tilt_eq_init(bk_tilt_eq *t, float sample_rate) {
@@ -62,8 +62,8 @@ void bk_tilt_eq_tick(bk_tilt_eq *t, float *l, float *r) {
     float *io[2] = { l, r };
     for (int ch = 0; ch < 2; ch++) {
         double dry = (double)*io[ch];
-        double x = flt_biquad_tick(t->coef[0], t->state[ch][0], dry);
-        x = flt_biquad_tick(t->coef[1], t->state[ch][1], x);
+        double x = dsp_biquad_tick(t->coef[0], t->state[ch][0], dry);
+        x = dsp_biquad_tick(t->coef[1], t->state[ch][1], x);
         *io[ch] = (float)((1.0 - mix) * dry + mix * x);
     }
 }

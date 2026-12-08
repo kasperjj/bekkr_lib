@@ -56,9 +56,9 @@ typedef struct bk_dynamic_eq {
     double atk_coef, rel_coef;
     double cos_w, alpha;            /* shared by both biquads */
     double bp[5];                   /* b0 b1 b2 a1 a2 */
-    /* runtime state: x1 x2 y1 y2 per channel */
-    double bp_state[2][4];
-    double pk_state[2][4];
+    /* runtime state: biquad state per channel */
+    double bp_state[2][2];
+    double pk_state[2][2];
     double env;
     double gr_db;
 } bk_dynamic_eq;

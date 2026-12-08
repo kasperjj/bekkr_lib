@@ -14,7 +14,8 @@
  */
 #include <string.h>
 
-#include "dynamics_shared.h"
+#include "dynamics_common.h"
+#include "dsp_filter.h"
 #include "bekkr/multiband_compressor.h"
 
 #define F_LO    200.0
@@ -44,40 +45,6 @@ static const bk_param_info k_params[BK_MULTIBAND_COMPRESSOR_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.4f, 0, NULL },
 };
 
-/* Butterworth (Q = 1/√2) lowpass or highpass biquad, a0-normalized. */
-static void butterworth2(double fc, int hp, double sr, double *c) {
-    double omega = BK_TWO_PI * fc / sr;
-    double cos_w = cos(omega);
-    double alpha = sin(omega) / (2.0 * 0.7071067811865476);
-    double a0 = 1.0 + alpha;
-    if (hp) {
-        double k = (1.0 + cos_w) / 2.0;
-        c[0] = k / a0;
-        c[1] = -(1.0 + cos_w) / a0;
-        c[2] = k / a0;
-    } else {
-        double k = (1.0 - cos_w) / 2.0;
-        c[0] = k / a0;
-        c[1] = (1.0 - cos_w) / a0;
-        c[2] = k / a0;
-    }
-    c[3] = (-2.0 * cos_w) / a0;
-    c[4] = (1.0 - alpha) / a0;
-}
-
-static inline double biquad(double x, const double *c, double *st) {
-    double y = c[0] * x + c[1] * st[0] + c[2] * st[1] - c[3] * st[2] - c[4] * st[3];
-    st[1] = st[0]; st[0] = x;
-    st[3] = st[2]; st[2] = y;
-    return y;
-}
-
-/* Linkwitz-Riley 24 dB/oct: the same Butterworth biquad twice. */
-static inline double lr24(bk_multiband_compressor *c, int f, int ch, double x) {
-    double y = biquad(x, c->xo[f], c->xo_state[f][0][ch]);
-    return biquad(y, c->xo[f], c->xo_state[f][1][ch]);
-}
-
 static void update_derived(bk_multiband_compressor *c) {
     bk_dyn_speed_coeffs(c->params[BK_MULTIBAND_COMPRESSOR_SPEED], c->sample_rate,
                         &c->atk_coef, &c->rel_coef);
@@ -89,10 +56,8 @@ bk_status bk_multiband_compressor_init(bk_multiband_compressor *c, float sample_
     c->sample_rate = sample_rate;
     /* Keep the high crossover below Nyquist at very low rates. */
     double f_hi = F_HI < 0.45 * sample_rate ? F_HI : 0.45 * sample_rate;
-    butterworth2(f_hi, 0, sample_rate, c->xo[0]);
-    butterworth2(f_hi, 1, sample_rate, c->xo[1]);
-    butterworth2(F_LO, 0, sample_rate, c->xo[2]);
-    butterworth2(F_LO, 1, sample_rate, c->xo[3]);
+    dsp_lr4_make(c->xo[0], f_hi, sample_rate);
+    dsp_lr4_make(c->xo[1], F_LO, sample_rate);
     for (int i = 0; i < BK_MULTIBAND_COMPRESSOR_NUM_PARAMS; i++) c->params[i] = k_params[i].def;
     update_derived(c);
     return BK_OK;
@@ -124,15 +89,11 @@ float bk_multiband_compressor_get_gain_reduction_db(const bk_multiband_compresso
 void bk_multiband_compressor_tick(bk_multiband_compressor *c, float *l, float *r) {
     double in_l = (double)*l, in_r = (double)*r;
 
-    double lm_l = lr24(c, 0, 0, in_l);
-    double lm_r = lr24(c, 0, 1, in_r);
-    double band_l[3], band_r[3];
-    band_l[2] = lr24(c, 1, 0, in_l);
-    band_r[2] = lr24(c, 1, 1, in_r);
-    band_l[0] = lr24(c, 2, 0, lm_l);
-    band_r[0] = lr24(c, 2, 1, lm_r);
-    band_l[1] = lr24(c, 3, 0, lm_l);
-    band_r[1] = lr24(c, 3, 1, lm_r);
+    double lm_l, lm_r, band_l[3], band_r[3];
+    dsp_lr4_split(c->xo[0], c->xo_state[0][0], in_l, &lm_l, &band_l[2]);
+    dsp_lr4_split(c->xo[0], c->xo_state[0][1], in_r, &lm_r, &band_r[2]);
+    dsp_lr4_split(c->xo[1], c->xo_state[1][0], lm_l, &band_l[0], &band_l[1]);
+    dsp_lr4_split(c->xo[1], c->xo_state[1][1], lm_r, &band_r[0], &band_r[1]);
 
     const double ratio = c->params[BK_MULTIBAND_COMPRESSOR_RATIO];
     for (int b = 0; b < 3; b++) {

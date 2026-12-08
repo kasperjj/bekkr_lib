@@ -8,7 +8,7 @@
  */
 #include <string.h>
 
-#include "internal.h"
+#include "dsp_filter.h"
 #include "bekkr/spectral_drift.h"
 
 #define Q 1.5
@@ -44,23 +44,15 @@ bk_status bk_spectral_drift_init(bk_spectral_drift *d, float sample_rate) {
     if (!d || !(sample_rate > 0.0f)) return BK_ERR_ARGUMENT;
     memset(d, 0, sizeof(*d));
     d->sample_rate = sample_rate;
-    const double k = 1.0 / Q;
-    for (int b = 0; b < BK_SPECTRAL_DRIFT_BANDS; b++) {
-        double hz = k_freqs[b];
-        if (hz > 0.49 * d->sample_rate) hz = 0.49 * d->sample_rate;
-        double g = tan(BK_PI * hz / d->sample_rate);
-        d->a1[b] = 1.0 / (1.0 + g * (g + k));
-        d->a2[b] = g * d->a1[b];
-        d->a3[b] = g * d->a2[b];
-    }
+    for (int b = 0; b < BK_SPECTRAL_DRIFT_BANDS; b++)
+        dsp_svf_make(d->svf[b], dsp_svf_g(k_freqs[b], d->sample_rate, 0.49), 1.0 / Q);
     for (int i = 0; i < BK_SPECTRAL_DRIFT_NUM_PARAMS; i++) d->params[i] = k_params[i].def;
     update_derived(d);
     return BK_OK;
 }
 
 void bk_spectral_drift_reset(bk_spectral_drift *d) {
-    memset(d->ic1, 0, sizeof(d->ic1));
-    memset(d->ic2, 0, sizeof(d->ic2));
+    memset(d->svf_s, 0, sizeof(d->svf_s));
     d->phase = 0.0;
 }
 
@@ -76,18 +68,14 @@ float bk_spectral_drift_get_param(const bk_spectral_drift *d, int param) {
 }
 
 void bk_spectral_drift_tick(bk_spectral_drift *d, float *l, float *r) {
-    const double k = 1.0 / Q;
     double dry_l = *l, dry_r = *r;
     double mono = (dry_l + dry_r) * 0.5;
     double wet_l = 0.0, wet_r = 0.0, band_sum = 0.0;
 
     for (int b = 0; b < BK_SPECTRAL_DRIFT_BANDS; b++) {
-        double v3 = mono - d->ic2[b];
-        double v1 = d->a1[b] * d->ic1[b] + d->a2[b] * v3;
-        double v2 = d->ic2[b] + d->a2[b] * d->ic1[b] + d->a3[b] * v3;
-        d->ic1[b] = 2.0 * v1 - d->ic1[b];
-        d->ic2[b] = 2.0 * v2 - d->ic2[b];
-        double band = k * v1;   /* unity-peak bandpass */
+        double v1, v2;
+        dsp_svf_tick(d->svf[b], d->svf_s[b], mono, &v1, &v2);
+        double band = d->svf[b][DSP_SVF_K] * v1;   /* unity-peak bandpass */
         band_sum += band;
 
         /* Each band reads the LFO n/8 of a cycle later. */

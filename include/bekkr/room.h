@@ -56,12 +56,8 @@ typedef struct bk_room {
     /* derived */
     double decay, size_factor, damp_alpha;
     /* lines */
-    float *dly[4];
-    int    dly_len[4];
-    int    dly_pos[4];
-    float *diff[2];
-    int    diff_len[2];
-    int    diff_pos[2];
+    bk_delay_line dly[4];
+    bk_delay_line diff[2];
     /* state */
     double damp[4];
 } bk_room;
