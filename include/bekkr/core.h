@@ -1,0 +1,160 @@
+/*
+ * bekkr — core types shared by every DSP unit.
+ *
+ * Copyright (c) 2026 Kasper Jeppe Jeppesen. MIT License, see LICENSE.
+ *
+ * ── Conventions ────────────────────────────────────────────────────────
+ *
+ * Every unit `bk_<name>` follows the same shape:
+ *
+ *   bk_<name>                     plain struct; allocate it however you
+ *                                 like (stack, static, heap). Treat its
+ *                                 fields as private.
+ *   bk_<name>_memory_size(sr)     only for units that need delay lines or
+ *                                 other buffers: bytes the host must
+ *                                 provide to init.
+ *   bk_<name>_init(u, sr[, mem, size])
+ *                                 set every param to its default, clear
+ *                                 state. Never allocates.
+ *   bk_<name>_reset(u)            clear runtime state (tails, phases),
+ *                                 keep params.
+ *   bk_<name>_set_param(u, p, v)  set param `p` (a BK_<NAME>_* enum) to
+ *                                 `v` in the param's real unit. Values are
+ *                                 clamped to the param's range. Cheap
+ *                                 enough to call every sample for
+ *                                 audio-rate modulation.
+ *   bk_<name>_get_param(u, p)     current (clamped) value.
+ *   bk_<name>_tick(...)           process one sample.
+ *   bk_<name>_process(...)        process a block. Input and output
+ *                                 buffers may be the same (in-place).
+ *   bk_<name>_class               self-description: name, params with
+ *                                 ranges/units/descriptions, channel
+ *                                 counts, plus a generic function table.
+ *
+ * Units are not thread-safe: if params are changed from another thread
+ * than the one processing audio, the host must synchronize (e.g. queue
+ * changes and apply them at the top of the audio callback).
+ *
+ * Units do not flush denormals. On x86 hosts, enable flush-to-zero /
+ * denormals-are-zero in the audio thread to avoid CPU spikes as reverb
+ * and filter tails decay.
+ */
+#ifndef BEKKR_CORE_H
+#define BEKKR_CORE_H
+
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define BK_VERSION_MAJOR 0
+#define BK_VERSION_MINOR 1
+#define BK_VERSION_PATCH 0
+
+/* ── Status codes ─────────────────────────────────────────────────── */
+
+typedef enum bk_status {
+    BK_OK = 0,
+    BK_ERR_ARGUMENT = -1,     /* null pointer, bad sample rate, ... */
+    BK_ERR_MEMORY_SIZE = -2   /* provided memory smaller than required */
+} bk_status;
+
+/* ── Parameter description ────────────────────────────────────────── */
+
+typedef enum bk_param_type {
+    BK_PARAM_FLOAT = 0,  /* continuous value */
+    BK_PARAM_INT,        /* whole numbers only; set_param rounds */
+    BK_PARAM_ENUM,       /* index into `choices`; set_param rounds */
+    BK_PARAM_BOOL        /* 0 or 1 */
+} bk_param_type;
+
+/* Suggested mapping for a knob or slider. Purely a UI hint; set_param
+ * always takes the value in the param's real unit. */
+typedef enum bk_param_curve {
+    BK_CURVE_LINEAR = 0,
+    BK_CURVE_LOG         /* perceptually even on a log scale (Hz, s) */
+} bk_param_curve;
+
+typedef struct bk_param_info {
+    const char *id;           /* stable machine name, e.g. "cutoff" */
+    const char *name;         /* display name, e.g. "Cutoff" */
+    const char *unit;         /* "Hz", "s", "dB", "cents", "st", or "" */
+    const char *description;  /* what it does musically */
+    bk_param_type  type;
+    bk_param_curve curve;
+    float min;
+    float max;
+    float def;                /* value after init */
+    int num_choices;          /* BK_PARAM_ENUM only, else 0 */
+    const char *const *choices;
+} bk_param_info;
+
+/* ── Unit class: self-description + generic interface ─────────────────
+ *
+ * Every unit exposes a `const bk_unit_class bk_<name>_class`. Hosts that
+ * want to treat units uniformly (plugin wrappers, scripting bindings,
+ * patchers, auto-generated UIs) can drive any unit through it without
+ * knowing its concrete type. The function pointers take the unit struct
+ * as `void *`.
+ *
+ * Generic process uses arrays of channel pointers: in[0..num_inputs-1],
+ * out[0..num_outputs-1]. Generators have num_inputs == 0 and receive
+ * in == NULL. */
+
+typedef struct bk_unit_class {
+    const char *id;           /* stable machine name, e.g. "ladder" */
+    const char *name;         /* display name, e.g. "Ladder Filter" */
+    const char *category;     /* "oscillator", "filter", "delay", "reverb", ... */
+    const char *description;  /* what it sounds like and when to use it */
+    const char *references;   /* literature the design draws on, or NULL */
+    int num_inputs;           /* audio input channels */
+    int num_outputs;          /* audio output channels */
+    int num_params;
+    const bk_param_info *params;
+    size_t state_size;        /* sizeof(bk_<name>) */
+
+    /* Bytes of external memory needed at `sample_rate`; NULL when the
+     * unit needs none. Units with a user-sized buffer (e.g. delay) report
+     * the size for the maximum range advertised in `params`. */
+    size_t (*memory_size)(float sample_rate);
+    bk_status (*init)(void *unit, float sample_rate, void *memory, size_t memory_size);
+    void  (*reset)(void *unit);
+    void  (*set_param)(void *unit, int param, float value);
+    float (*get_param)(const void *unit, int param);
+    void  (*process)(void *unit, const float *const *in, float *const *out, int frames);
+} bk_unit_class;
+
+/* ── Registry ─────────────────────────────────────────────────────── */
+
+/* All units compiled into the library, in a stable order. */
+int bk_unit_count(void);
+const bk_unit_class *bk_unit_at(int index);
+/* Look up by `id`; NULL if unknown. */
+const bk_unit_class *bk_unit_find(const char *id);
+/* Index of a param by `id`, or -1. */
+int bk_param_find(const bk_unit_class *cls, const char *param_id);
+
+/* ── Optional heap helpers ────────────────────────────────────────────
+ *
+ * Convenience for hosts that don't care about allocation: allocate the
+ * unit struct and any external memory with malloc, then init. Do not
+ * call from the audio thread. The returned pointer is the unit itself,
+ * usable with both the generic class functions and the typed API. */
+void *bk_unit_new(const bk_unit_class *cls, float sample_rate);
+void  bk_unit_free(void *unit);
+
+/* ── Small helpers ────────────────────────────────────────────────── */
+
+/* MIDI note number → Hz (A4 = note 69 = 440 Hz). Fractional notes ok. */
+float bk_note_to_hz(float note);
+/* Note length in beats → seconds at `bpm`. E.g. an eighth note is 0.5. */
+float bk_beats_to_seconds(float beats, float bpm);
+float bk_db_to_gain(float db);
+float bk_gain_to_db(float gain);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* BEKKR_CORE_H */
