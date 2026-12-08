@@ -296,6 +296,7 @@ static void test_real_voice(void) {
 
     const bk_unit_class *poly = bk_poly_build(voice, 8, "simple_poly", "Simple Poly");
     CHECK(poly != NULL, "poly of a patch");
+    CHECK(bk_poly_voice(poly) == voice && bk_poly_voice(voice) == NULL, "voice getter");
     if (!poly) { bk_patch_class_free(voice); return; }
     bk_test_unit_class(poly);
 
@@ -330,6 +331,20 @@ static void test_real_voice(void) {
     if (synth) {
         CHECK(synth->note_on != NULL, "notes reach the poly through the patch");
         bk_test_unit_class(synth);
+        /* reach the poly behind the reverb to set a chord */
+        void *si = bk_unit_new(synth, SR);
+        void *pi = bk_patch_node(synth, si, pn);
+        CHECK(pi != NULL && bk_patch_node_class(synth, pn) == poly, "node access");
+        CHECK(bk_patch_node(synth, si, 99) == NULL && bk_patch_node(poly, si, 0) == NULL,
+              "node access guards");
+        const float chord[3] = { 220.0f, 277.2f, 329.6f };
+        bk_poly_set_chord(pi, chord, 3, 1.0f);
+        synth->process(si, NULL, o, 4800);
+        CHECK(bk_poly_voices_sounding(pi) == 3, "chord set through the patch");
+        float pk = 0.0f;
+        for (int i = 0; i < 4800; i++) pk = fmaxf(pk, fabsf(l[i]));
+        CHECK(pk > 0.01f, "chord heard after the reverb: %g", pk);
+        bk_unit_free(si);
         bk_patch_class_free(synth);
     } else {
         bk_patch_builder_free(b);

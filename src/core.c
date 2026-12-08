@@ -13,7 +13,9 @@
  * here (and to bekkr.h). */
 static const bk_unit_class *const k_units[] = {
     &bk_additive_class,
+    &bk_fm_osc_class,
     &bk_formant_osc_class,
+    &bk_morph_osc_class,
     &bk_noise_class,
     &bk_osc_class,
     &bk_phase_distortion_class,
@@ -35,6 +37,7 @@ static const bk_unit_class *const k_units[] = {
     &bk_formant_filter_class,
     &bk_ladder_class,
     &bk_lowpass_gate_class,
+    &bk_resonator_class,
     &bk_svf_class,
     &bk_vocoder_class,
     &bk_parametric_eq_class,

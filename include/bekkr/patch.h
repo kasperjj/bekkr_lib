@@ -89,6 +89,9 @@ void bk_patch_builder_free(bk_patch_builder *b);
 /* Optional metadata for the built class. */
 void bk_patch_describe(bk_patch_builder *b, const char *category, const char *description);
 
+/* Literature the patch follows, shown as the class's `references`. */
+void bk_patch_set_references(bk_patch_builder *b, const char *references);
+
 /* Add a node; returns its index, or -1 on error. `name` is for errors and
  * introspection (may be NULL). The class must outlive the built patch. */
 int bk_patch_add(bk_patch_builder *b, const bk_unit_class *cls, const char *name);
@@ -126,6 +129,14 @@ const char *bk_patch_error(const bk_patch_builder *b);
 
 /* Release a built patch class. Free all its instances first. */
 void bk_patch_class_free(const bk_unit_class *cls);
+
+/* The class / live instance of node `node` inside an instance of a built
+ * patch, e.g. to reach a bk_poly behind effects with bk_poly_set_chord,
+ * or a sequencer's typed API. NULL if `cls` is not a patch or the node
+ * does not exist. Setting a node's params directly bypasses the patch's
+ * modulation bookkeeping: prefer exposed params for that. */
+const bk_unit_class *bk_patch_node_class(const bk_unit_class *cls, int node);
+void *bk_patch_node(const bk_unit_class *cls, void *patch, int node);
 
 #ifdef __cplusplus
 }

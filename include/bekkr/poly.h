@@ -31,7 +31,8 @@
  * Notes are identified by the frequency passed to note_on/note_off. In
  * poly mode each note takes `unison` voices (a "slot"). A new note goes,
  * in order of preference, to: the slot already playing that frequency
- * (retriggered), a free slot (round robin), or a stolen slot chosen by
+ * (retriggered), a free slot (round robin; its voices are reset first,
+ * so nothing glides in from an old note), or a stolen slot chosen by
  * `steal`. A stolen voice is retriggered (note_off then note_on), so
  * voices whose envelopes restart from their current level do not click.
  *
@@ -119,6 +120,9 @@ const bk_unit_class *bk_poly_build(const bk_unit_class *voice, int max_voices,
 
 /* Release a class from bk_poly_build. Free its instances first. */
 void bk_poly_class_free(const bk_unit_class *cls);
+
+/* The voice class a poly was built from, or NULL if `cls` is not a poly. */
+const bk_unit_class *bk_poly_voice(const bk_unit_class *cls);
 
 /* Index of a poly param in a built class, or -1 if `cls` is not a poly. */
 int bk_poly_param_index(const bk_unit_class *cls, bk_poly_param param);

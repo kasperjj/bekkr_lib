@@ -38,7 +38,7 @@ typedef struct { char *id, *name; int node, param; } b_expose;
 typedef struct { bk_port_info info; } b_port;
 
 struct bk_patch_builder {
-    char *id, *name, *category, *description;
+    char *id, *name, *category, *description, *references;
     b_node   *nodes;   int num_nodes, cap_nodes;
     b_wire   *wires;   int num_wires, cap_wires;
     b_mod    *mods;    int num_mods, cap_mods;
@@ -115,7 +115,7 @@ void bk_patch_builder_free(bk_patch_builder *b) {
         free(b->ports[d]);
     }
     free(b->nodes); free(b->wires); free(b->mods); free(b->exposed);
-    free(b->id); free(b->name); free(b->category); free(b->description);
+    free(b->id); free(b->name); free(b->category); free(b->description); free(b->references);
     free(b);
 }
 
@@ -127,6 +127,12 @@ void bk_patch_describe(bk_patch_builder *b, const char *category, const char *de
     if (!b) return;
     if (category) { free(b->category); b->category = dup_str(category); }
     if (description) { free(b->description); b->description = dup_str(description); }
+}
+
+void bk_patch_set_references(bk_patch_builder *b, const char *references) {
+    if (!b || !references) return;
+    free(b->references);
+    b->references = dup_str(references);
 }
 
 int bk_patch_add(bk_patch_builder *b, const bk_unit_class *cls, const char *name) {
@@ -292,7 +298,7 @@ typedef struct {
 
 typedef struct patch_def {
     bk_unit_class cls;  /* must be first */
-    char *id, *name, *category, *description;
+    char *id, *name, *category, *description, *references;
     bk_param_info *params;
     char **param_strings;  /* exposed ids/names, owned */
     bk_port_info *ports[2];
@@ -558,7 +564,7 @@ static void def_free(patch_def *d) {
         }
         free(d->ports[dir]);
     }
-    free(d->id); free(d->name); free(d->category); free(d->description);
+    free(d->id); free(d->name); free(d->category); free(d->description); free(d->references);
     free(d->params); free(d->nodes); free(d->order); free(d->wires); free(d->out_wires);
     free(d->targets); free(d->mod_srcs);
     free(d->exposed_base); free(d->exposed_target); free(d->exposed_node); free(d->exposed_param);
@@ -630,6 +636,7 @@ const bk_unit_class *bk_patch_build(bk_patch_builder *b) {
     d->name = dup_str(b->name);
     d->category = dup_str(b->category ? b->category : "patch");
     d->description = dup_str(b->description ? b->description : "A patch of units.");
+    d->references = b->references ? dup_str(b->references) : NULL;
     d->num_nodes = nn;
     d->nodes = (c_node *)calloc((size_t)nn, sizeof(c_node));
     d->order = (int *)calloc((size_t)nn, sizeof(int));
@@ -771,7 +778,7 @@ const bk_unit_class *bk_patch_build(bk_patch_builder *b) {
     c->name = d->name;
     c->category = d->category;
     c->description = d->description;
-    c->references = NULL;
+    c->references = d->references;
     c->num_inputs = d->num_ports[0];
     c->num_outputs = d->num_ports[1];
     c->inputs = d->num_ports[0] ? d->ports[0] : NULL;
@@ -793,4 +800,17 @@ const bk_unit_class *bk_patch_build(bk_patch_builder *b) {
 
     bk_patch_builder_free(b);
     return c;
+}
+
+/* ── Instance access ──────────────────────────────────────────────── */
+
+const bk_unit_class *bk_patch_node_class(const bk_unit_class *cls, int node) {
+    if (!cls || cls->init != p_init) return NULL;
+    const patch_def *d = def_of(cls);
+    return (node >= 0 && node < d->num_nodes) ? d->nodes[node].cls : NULL;
+}
+
+void *bk_patch_node(const bk_unit_class *cls, void *patch, int node) {
+    if (!patch || !bk_patch_node_class(cls, node)) return NULL;
+    return ((patch_inst *)patch)->states[node];
 }

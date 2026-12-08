@@ -227,7 +227,17 @@ static int pick_slot(poly_inst *p, float key) {
         if (p->slots[s].state != SLOT_FREE && same_key(p->slots[s].key, key)) return s;
     for (int i = 0; i < ns; i++) {
         int s = (p->next + i) % ns;
-        if (slot_idle(p, s)) { p->next = (s + 1) % ns; return s; }
+        if (slot_idle(p, s)) {
+            /* A voice picked from idle starts fresh, so gliding units do
+             * not swoop in from the last note this voice happened to play. */
+            for (int u = 0; u < p->unison; u++) {
+                int k = s * p->unison + u;
+                if (p->d->voice->reset) p->d->voice->reset(p->states[k]);
+                p->voices[k].level = 0.0f;
+            }
+            p->next = (s + 1) % ns;
+            return s;
+        }
     }
     int steal = (int)p->params[p->d->voice_np + BK_POLY_STEAL];
     int best = -1;
@@ -488,6 +498,10 @@ static int is_poly_class(const bk_unit_class *cls) { return cls && cls->init == 
 int bk_poly_param_index(const bk_unit_class *cls, bk_poly_param param) {
     if (!is_poly_class(cls) || param < 0 || param >= BK_POLY_NUM_PARAMS) return -1;
     return def_of(cls)->voice_np + (int)param;
+}
+
+const bk_unit_class *bk_poly_voice(const bk_unit_class *cls) {
+    return is_poly_class(cls) ? def_of(cls)->voice : NULL;
 }
 
 int bk_poly_voices_sounding(const void *poly) {

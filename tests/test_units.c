@@ -244,6 +244,7 @@ static void test_set_param_memo(void) {
 
 /* Batch test entry points (tests/test_<batch>.c). */
 void test_buffer(void);
+void test_chord_instruments(void);
 void test_harmony(void);
 void test_poly(void);
 void test_patch(void);
@@ -266,6 +267,7 @@ int main(void) {
     test_delay();
     test_plate();
     test_buffer();
+    test_chord_instruments();
     test_harmony();
     test_poly();
     test_patch();

@@ -128,17 +128,36 @@ when a param is set to the value it already has, which keeps per-sample
 modulation cheap: the voice above costs about 5% more than its units run
 alone.
 
+### Polyphony and harmony
+
+`bk_poly_build(voice, max_voices, ...)` turns any unit that takes notes,
+including a patch, into a polyphonic unit: voice allocation and stealing,
+mono and legato modes with note priority, and unison with detune and
+stereo spread. Put time-based effects after the poly, not inside the
+voice. `bk_poly_set_chord()` moves a held chord to a new one with the
+least motion, gliding voices that support it.
+
+`bekkr/harmony.h` builds the chords: scales, chord qualities, diatonic
+chords, voicings and inversions, and voice leading.
+`bekkr/chord_instruments.h` puts it together: ready-made pad, bell and
+noise-chord instruments and a chord follower that walks them through a
+progression (see `examples/chord_pad.c`).
+
+Units that take notes follow one rule: `note_off(f)` releases only the
+note started with `f`. So retriggering is note_off(old) then
+note_on(new), and legato is note_on(new) then note_off(old).
+
 ## Units
 
-91 units. Each links to its entry in the generated parameter reference,
+94 units. Each links to its entry in the generated parameter reference,
 [docs/units.md](docs/units.md).
 
 | Category | Units |
 |---|---|
-| oscillator | [`additive`](docs/units.md#additive), [`formant_osc`](docs/units.md#formant_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`saw_stack`](docs/units.md#saw_stack), [`sub_osc`](docs/units.md#sub_osc)
+| oscillator | [`additive`](docs/units.md#additive), [`fm_osc`](docs/units.md#fm_osc), [`formant_osc`](docs/units.md#formant_osc), [`morph_osc`](docs/units.md#morph_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`saw_stack`](docs/units.md#saw_stack), [`sub_osc`](docs/units.md#sub_osc)
 | voice | [`blown_pipe`](docs/units.md#blown_pipe), [`bowed_string`](docs/units.md#bowed_string), [`fm_voice`](docs/units.md#fm_voice), [`plucked_string`](docs/units.md#plucked_string)
 | drum | [`clap`](docs/units.md#clap), [`hat`](docs/units.md#hat), [`kick`](docs/units.md#kick), [`rim`](docs/units.md#rim), [`snare`](docs/units.md#snare)
-| filter | [`comb_resonator`](docs/units.md#comb_resonator), [`dj_filter`](docs/units.md#dj_filter), [`filter_bank`](docs/units.md#filter_bank), [`formant_filter`](docs/units.md#formant_filter), [`ladder`](docs/units.md#ladder), [`lowpass_gate`](docs/units.md#lowpass_gate), [`svf`](docs/units.md#svf), [`vocoder`](docs/units.md#vocoder)
+| filter | [`comb_resonator`](docs/units.md#comb_resonator), [`dj_filter`](docs/units.md#dj_filter), [`filter_bank`](docs/units.md#filter_bank), [`formant_filter`](docs/units.md#formant_filter), [`ladder`](docs/units.md#ladder), [`lowpass_gate`](docs/units.md#lowpass_gate), [`resonator`](docs/units.md#resonator), [`svf`](docs/units.md#svf), [`vocoder`](docs/units.md#vocoder)
 | eq | [`parametric_eq`](docs/units.md#parametric_eq), [`parametric_eq_stereo`](docs/units.md#parametric_eq_stereo), [`tilt_eq`](docs/units.md#tilt_eq)
 | dynamics | [`compressor`](docs/units.md#compressor), [`ducker`](docs/units.md#ducker), [`dynamic_eq`](docs/units.md#dynamic_eq), [`glue_compressor`](docs/units.md#glue_compressor), [`maximizer`](docs/units.md#maximizer), [`multiband_compressor`](docs/units.md#multiband_compressor), [`step_gate`](docs/units.md#step_gate), [`transient_shaper`](docs/units.md#transient_shaper), [`vca`](docs/units.md#vca)
 | distortion | [`air_exciter`](docs/units.md#air_exciter), [`bitcrusher`](docs/units.md#bitcrusher), [`bus_color`](docs/units.md#bus_color), [`bus_drive`](docs/units.md#bus_drive), [`distort`](docs/units.md#distort), [`saturate`](docs/units.md#saturate), [`tape`](docs/units.md#tape), [`wavefolder`](docs/units.md#wavefolder)
