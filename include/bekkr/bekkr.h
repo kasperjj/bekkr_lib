@@ -82,6 +82,7 @@
 #include "bekkr/rotary.h"
 #include "bekkr/rumble.h"
 #include "bekkr/sample_hold.h"
+#include "bekkr/sampler.h"
 #include "bekkr/saturate.h"
 #include "bekkr/saw_stack.h"
 #include "bekkr/slew.h"

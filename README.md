@@ -168,6 +168,18 @@ split or layered instrument whose parts have their own voice handling
 (a legato bass below a polyphonic pad) and share effects. Layers that
 are not playing are skipped. See `examples/layers.c`.
 
+### Samples
+
+`bk_sampler` plays audio the host owns (a `bk_sample`: float frames,
+mono or stereo, its rate and root key), pitched by the note with key
+tracking, from a start offset, forwards or reversed, looping forwards
+or back and forth with a crossfaded seam, gated or one-shot.
+`bk_sampler_build()` binds a sample to a unit class, so it drops into
+patches and polys like any voice: a sampled attack layered over a
+synthesized body, or several samplers on key zones for a multi-sample
+instrument. Nothing is copied or allocated while playing. See
+`examples/sampler.c`, which also loads a WAV file.
+
 `bekkr/harmony.h` builds the chords: scales, chord qualities, diatonic
 chords, voicings and inversions, and voice leading.
 `bekkr/chord_instruments.h` puts it together: ready-made pad, bell and
@@ -180,12 +192,12 @@ note_on(new), and legato is note_on(new) then note_off(old).
 
 ## Units
 
-96 units. Each links to its entry in the generated parameter reference,
+97 units. Each links to its entry in the generated parameter reference,
 [docs/units.md](docs/units.md).
 
 | Category | Units |
 |---|---|
-| oscillator | [`additive`](docs/units.md#additive), [`fm_osc`](docs/units.md#fm_osc), [`formant_osc`](docs/units.md#formant_osc), [`morph_osc`](docs/units.md#morph_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`saw_stack`](docs/units.md#saw_stack), [`sub_osc`](docs/units.md#sub_osc)
+| oscillator | [`additive`](docs/units.md#additive), [`fm_osc`](docs/units.md#fm_osc), [`formant_osc`](docs/units.md#formant_osc), [`morph_osc`](docs/units.md#morph_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`sampler`](docs/units.md#sampler), [`saw_stack`](docs/units.md#saw_stack), [`sub_osc`](docs/units.md#sub_osc)
 | voice | [`blown_pipe`](docs/units.md#blown_pipe), [`bowed_string`](docs/units.md#bowed_string), [`fm_voice`](docs/units.md#fm_voice), [`plucked_string`](docs/units.md#plucked_string)
 | drum | [`clap`](docs/units.md#clap), [`hat`](docs/units.md#hat), [`kick`](docs/units.md#kick), [`rim`](docs/units.md#rim), [`snare`](docs/units.md#snare)
 | filter | [`comb_resonator`](docs/units.md#comb_resonator), [`dj_filter`](docs/units.md#dj_filter), [`filter_bank`](docs/units.md#filter_bank), [`formant_filter`](docs/units.md#formant_filter), [`ladder`](docs/units.md#ladder), [`lowpass_gate`](docs/units.md#lowpass_gate), [`resonator`](docs/units.md#resonator), [`svf`](docs/units.md#svf), [`vocoder`](docs/units.md#vocoder)
@@ -234,6 +246,7 @@ in `docs/units.md` and its header.
 - J.-M. Jot and A. Chaigne, "Digital delay networks for designing artificial reverberators", 90th AES Convention, 1991. (`hall`, `room`)
 - K. Karplus and A. Strong, "Digital synthesis of plucked-string and drum timbres", *Computer Music Journal* 7(2), 1983. (`plucked_string`, `comb_resonator`)
 - P. Kellet, pink noise filter ("economy" version), music-dsp source code archive. (`noise`)
+- O. Niemitalo, "Polynomial interpolators for high-quality resampling of oversampled audio", 2001. (`sampler`)
 - E. N. Lorenz, "Deterministic nonperiodic flow", *J. Atmos. Sci.* 20(2), 1963. (`lorenz`)
 - S. H. Linkwitz, "Active Crossover Networks for Noncoincident Drivers", *J. Audio Eng. Soc.* 24(1), 1976. (multiband units)
 - R. Orban, "A rational technique for synthesizing pseudo-stereo from monophonic sources", *J. Audio Eng. Soc.* 18, 1970. (`stereo_spread`)
