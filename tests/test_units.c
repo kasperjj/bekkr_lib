@@ -182,6 +182,14 @@ static void test_plate(void) {
 }
 
 /* Batch test entry points (tests/test_<batch>.c). */
+void test_buffer(void);
+void test_distortion(void);
+void test_drums(void);
+void test_dynamics(void);
+void test_filters(void);
+void test_modfx(void);
+void test_reverbs(void);
+void test_voices(void);
 
 int main(void) {
     test_helpers();
@@ -190,6 +198,14 @@ int main(void) {
     test_ladder();
     test_delay();
     test_plate();
+    test_buffer();
+    test_distortion();
+    test_drums();
+    test_dynamics();
+    test_filters();
+    test_modfx();
+    test_reverbs();
+    test_voices();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

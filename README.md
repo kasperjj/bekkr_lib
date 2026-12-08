@@ -89,17 +89,26 @@ bk_unit_free(u);
 
 ## Units
 
-The full parameter reference is generated from the units' own metadata:
+74 units. Each links to its entry in the generated parameter reference,
 [docs/units.md](docs/units.md).
 
-| Unit | Category | |
-|---|---|---|
-| `osc` | oscillator | Sine, triangle, anti-aliased saw and square; glide, detune, bend |
-| `ladder` | filter | Nonlinear 12/24 dB ladder lowpass with drive |
-| `delay` | delay | Feedback delay with darkening, saturating repeats and tape-style time glide |
-| `plate` | reverb | Stereo figure-eight plate reverb |
-
-More units are being ported from Bekkr.
+| Category | Units |
+|---|---|
+| oscillator | [`additive`](docs/units.md#additive), [`formant_osc`](docs/units.md#formant_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`sub_osc`](docs/units.md#sub_osc), [`supersaw`](docs/units.md#supersaw) |
+| voice | [`blown_pipe`](docs/units.md#blown_pipe), [`bowed_string`](docs/units.md#bowed_string), [`fm_voice`](docs/units.md#fm_voice), [`plucked_string`](docs/units.md#plucked_string) |
+| drum | [`clap`](docs/units.md#clap), [`hat`](docs/units.md#hat), [`kick`](docs/units.md#kick), [`rim`](docs/units.md#rim), [`snare`](docs/units.md#snare) |
+| filter | [`comb_resonator`](docs/units.md#comb_resonator), [`dj_filter`](docs/units.md#dj_filter), [`filter_bank`](docs/units.md#filter_bank), [`formant_filter`](docs/units.md#formant_filter), [`ladder`](docs/units.md#ladder), [`lowpass_gate`](docs/units.md#lowpass_gate), [`svf`](docs/units.md#svf), [`vocoder`](docs/units.md#vocoder) |
+| eq | [`parametric_eq`](docs/units.md#parametric_eq), [`parametric_eq_stereo`](docs/units.md#parametric_eq_stereo), [`tilt_eq`](docs/units.md#tilt_eq) |
+| dynamics | [`compressor`](docs/units.md#compressor), [`ducker`](docs/units.md#ducker), [`dynamic_eq`](docs/units.md#dynamic_eq), [`glue_compressor`](docs/units.md#glue_compressor), [`maximizer`](docs/units.md#maximizer), [`multiband_compressor`](docs/units.md#multiband_compressor), [`step_gate`](docs/units.md#step_gate), [`transient_shaper`](docs/units.md#transient_shaper), [`vca`](docs/units.md#vca) |
+| distortion | [`air_exciter`](docs/units.md#air_exciter), [`bitcrusher`](docs/units.md#bitcrusher), [`bus_color`](docs/units.md#bus_color), [`bus_drive`](docs/units.md#bus_drive), [`distort`](docs/units.md#distort), [`saturate`](docs/units.md#saturate), [`tape`](docs/units.md#tape), [`wavefolder`](docs/units.md#wavefolder) |
+| modulation | [`chorus`](docs/units.md#chorus), [`flanger`](docs/units.md#flanger), [`phaser`](docs/units.md#phaser), [`ring_modulator`](docs/units.md#ring_modulator), [`rotary`](docs/units.md#rotary), [`wobble_dust`](docs/units.md#wobble_dust) |
+| pitch | [`pitch_shift`](docs/units.md#pitch_shift) |
+| delay | [`delay`](docs/units.md#delay), [`multitap_delay`](docs/units.md#multitap_delay), [`reverse`](docs/units.md#reverse), [`swell_echo`](docs/units.md#swell_echo), [`tape_echo`](docs/units.md#tape_echo) |
+| reverb | [`cloud`](docs/units.md#cloud), [`hall`](docs/units.md#hall), [`plate`](docs/units.md#plate), [`room`](docs/units.md#room), [`rumble`](docs/units.md#rumble), [`spring`](docs/units.md#spring) |
+| granular | [`granular_blur`](docs/units.md#granular_blur), [`granular`](docs/units.md#granular), [`granular_freeze`](docs/units.md#granular_freeze), [`granular_scrub`](docs/units.md#granular_scrub) |
+| looper | [`stutter`](docs/units.md#stutter), [`tape_loop`](docs/units.md#tape_loop) |
+| stereo | [`multiband_imager`](docs/units.md#multiband_imager), [`spectral_drift`](docs/units.md#spectral_drift), [`stereo_spread`](docs/units.md#stereo_spread), [`stereo_width`](docs/units.md#stereo_width) |
+| utility | [`trim`](docs/units.md#trim) |
 
 ## Building
 
@@ -117,14 +126,27 @@ There is nothing to configure.
 
 ## References
 
-The designs draw on published work:
+The designs draw on published work. Each unit lists its own references
+in `docs/units.md` and its header.
 
-- J. Dattorro, "Effect Design, Part 1: Reverberator and Other Filters",
-  *J. Audio Eng. Soc.* 45(9), 1997. (`plate`)
-- A. Huovilainen, "Non-linear digital implementation of the Moog ladder
-  filter", *Proc. DAFx-04*, 2004. (`ladder`)
-- V. Välimäki and A. Huovilainen, "Antialiasing oscillators in subtractive
-  synthesis", *IEEE Signal Processing Magazine* 24(2), 2007. (`osc`)
+- R. Bristow-Johnson, "Cookbook formulae for audio EQ biquad filter coefficients". (EQs, dynamic_eq, bus_color, air_exciter, multiband_imager)
+- J. Chowning, "The synthesis of complex audio spectra by means of frequency modulation", *J. Audio Eng. Soc.* 21(7), 1973. (`fm_voice`)
+- J. Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", *J. Audio Eng. Soc.* 45(9), 1997. (`plate`)
+- H. Dudley, "Remaking speech", *J. Acoust. Soc. Am.* 11(2), 1939. (`vocoder`)
+- D. Giannoulis, M. Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design—A Tutorial and Analysis", *J. Audio Eng. Soc.* 60(6), 2012. (compressors, `dynamic_eq`)
+- A. Huovilainen, "Non-linear digital implementation of the Moog ladder filter", *Proc. DAFx-04*, 2004. (`ladder`)
+- ITU-R Recommendation BS.1770-4, "Algorithms to measure audio programme loudness and true-peak audio level", 2015. (`maximizer` loudness meter)
+- D. A. Jaffe and J. O. Smith, "Extensions of the Karplus-Strong plucked-string algorithm", *Computer Music Journal* 7(2), 1983. (string and pipe models)
+- J.-M. Jot and A. Chaigne, "Digital delay networks for designing artificial reverberators", 90th AES Convention, 1991. (`hall`, `room`)
+- K. Karplus and A. Strong, "Digital synthesis of plucked-string and drum timbres", *Computer Music Journal* 7(2), 1983. (`plucked_string`, `comb_resonator`)
+- P. Kellet, pink noise filter ("economy" version), music-dsp source code archive. (`noise`)
+- S. H. Linkwitz, "Active Crossover Networks for Noncoincident Drivers", *J. Audio Eng. Soc.* 24(1), 1976. (multiband units)
+- R. Orban, "A rational technique for synthesizing pseudo-stereo from monophonic sources", *J. Audio Eng. Soc.* 18, 1970. (`stereo_spread`)
+- M. R. Schroeder, "Natural Sounding Artificial Reverberation", *J. Audio Eng. Soc.* 10(3), 1962. (diffusers, comb reverbs)
+- M. R. Schroeder, "An artificial stereophonic effect obtained from a single audio signal", *J. Audio Eng. Soc.* 6, 1958. (`stereo_spread`)
+- A. Simper, "Solving the continuous SVF equations using trapezoidal integration and equivalent currents", technical paper. (drum filters, `air_exciter`)
+- V. Välimäki and A. Huovilainen, "Antialiasing oscillators in subtractive synthesis", *IEEE Signal Processing Magazine* 24(2), 2007. (polyBLEP oscillators)
+- V. Zavalishin, *The Art of VA Filter Design*, 2012. (state-variable filters)
 
 ## License
 

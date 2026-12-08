@@ -3,6 +3,8 @@
  *
  * Copyright (c) 2026 Kasper Jeppe Jeppesen. MIT License, see LICENSE.
  */
+/* The standalone main/counters in test.h belong to the batch file only. */
+#undef BK_TEST_STANDALONE
 #include "test.h"
 
 static const float k_rates[] = { 22050.0f, 44100.0f, 48000.0f, 96000.0f, 192000.0f };
