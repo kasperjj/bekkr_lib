@@ -64,7 +64,9 @@ void bk_distort_reset(bk_distort *d) {
 
 void bk_distort_set_param(bk_distort *d, int param, float value) {
     if (param < 0 || param >= BK_DISTORT_NUM_PARAMS) return;
-    d->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == d->params[param]) return;
+    d->params[param] = v;
     update_derived(d);
 }
 

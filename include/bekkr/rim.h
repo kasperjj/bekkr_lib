@@ -75,6 +75,8 @@ void  bk_rim_seed(bk_rim *r, uint32_t seed);
 void  bk_rim_trigger(bk_rim *r, float velocity);
 float bk_rim_tick(bk_rim *r);
 void  bk_rim_process(bk_rim *r, float *out, int frames);
+/* Nonzero while the hit is still sounding (either envelope above -80 dB). */
+int   bk_rim_active(const bk_rim *r);
 
 extern const bk_unit_class bk_rim_class;
 

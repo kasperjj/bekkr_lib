@@ -42,18 +42,23 @@ static const bk_param_info k_params[BK_COMB_RESONATOR_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.6f, 0, NULL },
 };
 
-static void update_derived(bk_comb_resonator *c) {
-    double freq = (double)c->params[BK_COMB_RESONATOR_FREQUENCY]
-                * pow(2.0, (double)c->params[BK_COMB_RESONATOR_TUNE] / 12.0);
-    if (freq < 20.0) freq = 20.0;
-    if (freq > 4000.0) freq = 4000.0;
-    double d = c->sample_rate / freq;
-    if (d < 2.0) d = 2.0;
-    if (d >= (double)(c->len - 1)) d = (double)(c->len - 2);
-    c->delay = d;
-    c->lp_coef = bk_onepole_rescale(1.0 - (double)c->params[BK_COMB_RESONATOR_DAMPING] * 0.95,
-                                    c->sample_rate);
-    c->feedback = 0.5 + (double)c->params[BK_COMB_RESONATOR_DECAY] * 0.49;
+static void update_derived(bk_comb_resonator *c, int param) {
+    const int all = param < 0;
+    if (all || param == BK_COMB_RESONATOR_FREQUENCY || param == BK_COMB_RESONATOR_TUNE) {
+        double freq = (double)c->params[BK_COMB_RESONATOR_FREQUENCY]
+                    * pow(2.0, (double)c->params[BK_COMB_RESONATOR_TUNE] / 12.0);
+        if (freq < 20.0) freq = 20.0;
+        if (freq > 4000.0) freq = 4000.0;
+        double d = c->sample_rate / freq;
+        if (d < 2.0) d = 2.0;
+        if (d >= (double)(c->len - 1)) d = (double)(c->len - 2);
+        c->delay = d;
+    }
+    if (all || param == BK_COMB_RESONATOR_DAMPING)
+        c->lp_coef = bk_onepole_rescale(
+            1.0 - (double)c->params[BK_COMB_RESONATOR_DAMPING] * 0.95, c->sample_rate);
+    if (all || param == BK_COMB_RESONATOR_DECAY)
+        c->feedback = 0.5 + (double)c->params[BK_COMB_RESONATOR_DECAY] * 0.49;
 }
 
 size_t bk_comb_resonator_memory_size(float sample_rate) {
@@ -70,7 +75,7 @@ bk_status bk_comb_resonator_init(bk_comb_resonator *c, float sample_rate,
     c->buf = (float *)memory;
     c->len = bk_scale_len(BUF_LEN_REF, sample_rate);
     for (int i = 0; i < BK_COMB_RESONATOR_NUM_PARAMS; i++) c->params[i] = k_params[i].def;
-    update_derived(c);
+    update_derived(c, -1);
     bk_comb_resonator_reset(c);
     return BK_OK;
 }
@@ -83,8 +88,10 @@ void bk_comb_resonator_reset(bk_comb_resonator *c) {
 
 void bk_comb_resonator_set_param(bk_comb_resonator *c, int param, float value) {
     if (param < 0 || param >= BK_COMB_RESONATOR_NUM_PARAMS) return;
-    c->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(c);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == c->params[param]) return;
+    c->params[param] = v;
+    update_derived(c, param);
 }
 
 float bk_comb_resonator_get_param(const bk_comb_resonator *c, int param) {

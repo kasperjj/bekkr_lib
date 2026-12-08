@@ -53,11 +53,13 @@ size_t bk_room_memory_size(float sample_rate) {
     return total;
 }
 
-static void update_derived(bk_room *rm) {
+static void update_derived(bk_room *rm, int param) {
     rm->decay = (double)rm->params[BK_ROOM_DECAY] * 0.94;
     rm->size_factor = 0.3 + (double)rm->params[BK_ROOM_SIZE] * 0.7;
-    double cutoff = 12000.0 * pow(800.0 / 12000.0, (double)rm->params[BK_ROOM_DAMPING]);
-    rm->damp_alpha = exp(-BK_TWO_PI * cutoff / rm->sample_rate);
+    if (param < 0 || param == BK_ROOM_DAMPING) {
+        double cutoff = 12000.0 * pow(800.0 / 12000.0, (double)rm->params[BK_ROOM_DAMPING]);
+        rm->damp_alpha = exp(-BK_TWO_PI * cutoff / rm->sample_rate);
+    }
 }
 
 bk_status bk_room_init(bk_room *rm, float sample_rate, void *memory, size_t memory_size) {
@@ -79,7 +81,7 @@ bk_status bk_room_init(bk_room *rm, float sample_rate, void *memory, size_t memo
     }
 
     for (int i = 0; i < BK_ROOM_NUM_PARAMS; i++) rm->params[i] = k_params[i].def;
-    update_derived(rm);
+    update_derived(rm, -1);
     bk_room_reset(rm);
     return BK_OK;
 }
@@ -96,8 +98,10 @@ void bk_room_reset(bk_room *rm) {
 
 void bk_room_set_param(bk_room *rm, int param, float value) {
     if (param < 0 || param >= BK_ROOM_NUM_PARAMS) return;
-    rm->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(rm);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == rm->params[param]) return;
+    rm->params[param] = v;
+    update_derived(rm, param);
 }
 
 float bk_room_get_param(const bk_room *rm, int param) {

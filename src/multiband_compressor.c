@@ -71,7 +71,9 @@ void bk_multiband_compressor_reset(bk_multiband_compressor *c) {
 
 void bk_multiband_compressor_set_param(bk_multiband_compressor *c, int param, float value) {
     if (param < 0 || param >= BK_MULTIBAND_COMPRESSOR_NUM_PARAMS) return;
-    c->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == c->params[param]) return;
+    c->params[param] = v;
     update_derived(c);
 }
 

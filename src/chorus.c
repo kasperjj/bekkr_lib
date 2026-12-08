@@ -64,7 +64,9 @@ void bk_chorus_reset(bk_chorus *c) {
 
 void bk_chorus_set_param(bk_chorus *c, int param, float value) {
     if (param < 0 || param >= BK_CHORUS_NUM_PARAMS) return;
-    c->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == c->params[param]) return;
+    c->params[param] = v;
     update_derived(c);
 }
 

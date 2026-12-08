@@ -24,10 +24,14 @@ static const bk_param_info k_params[BK_SATURATE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.3f, 0, NULL },
 };
 
-static void update_derived(bk_saturate *s) {
-    s->drive = pow(10.0, (double)s->params[BK_SATURATE_DRIVE] / 20.0);
-    s->bias = 0.35 * (double)s->params[BK_SATURATE_WARMTH];
-    s->tb = tanh(s->bias);
+static void update_derived(bk_saturate *s, int param) {
+    const int all = param < 0;
+    if (all || param == BK_SATURATE_DRIVE)
+        s->drive = pow(10.0, (double)s->params[BK_SATURATE_DRIVE] / 20.0);
+    if (all || param == BK_SATURATE_WARMTH) {
+        s->bias = 0.35 * (double)s->params[BK_SATURATE_WARMTH];
+        s->tb = tanh(s->bias);
+    }
     /* Small-signal unity: slope of tanh(drive·x + bias) at x = 0. */
     s->den = s->drive * (1.0 - s->tb * s->tb);
 }
@@ -37,7 +41,7 @@ bk_status bk_saturate_init(bk_saturate *s, float sample_rate) {
     memset(s, 0, sizeof(*s));
     s->sample_rate = sample_rate;
     for (int i = 0; i < BK_SATURATE_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
-    update_derived(s);
+    update_derived(s, -1);
     return BK_OK;
 }
 
@@ -47,8 +51,10 @@ void bk_saturate_reset(bk_saturate *s) {
 
 void bk_saturate_set_param(bk_saturate *s, int param, float value) {
     if (param < 0 || param >= BK_SATURATE_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(s);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
+    update_derived(s, param);
 }
 
 float bk_saturate_get_param(const bk_saturate *s, int param) {

@@ -46,18 +46,22 @@ static const bk_param_info k_params[BK_FORMANT_OSC_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, -12.0f, 12.0f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_formant_osc *f) {
-    double sr = f->sample_rate;
-    int v = (int)f->params[BK_FORMANT_OSC_VOWEL];
-    int next = (v + 1) % 5;
-    double m = f->params[BK_FORMANT_OSC_MORPH];
-    for (int k = 0; k < 3; k++) {
-        double hz = k_vowels[v][k] * (1.0 - m) + k_vowels[next][k] * m;
-        if (hz > sr * 0.45) hz = sr * 0.45;
-        f->g[k] = tan(BK_PI * hz / sr);
+static void update_derived(bk_formant_osc *f, int param) {
+    const int all = param < 0;
+    if (all || param == BK_FORMANT_OSC_VOWEL || param == BK_FORMANT_OSC_MORPH) {
+        double sr = f->sample_rate;
+        int v = (int)f->params[BK_FORMANT_OSC_VOWEL];
+        int next = (v + 1) % 5;
+        double m = f->params[BK_FORMANT_OSC_MORPH];
+        for (int k = 0; k < 3; k++) {
+            double hz = k_vowels[v][k] * (1.0 - m) + k_vowels[next][k] * m;
+            if (hz > sr * 0.45) hz = sr * 0.45;
+            f->g[k] = tan(BK_PI * hz / sr);
+        }
     }
     f->inv_q = 1.0 / (5.0 + (double)f->params[BK_FORMANT_OSC_RESONANCE] * 25.0);
-    f->bend_mult = voice_semitones(f->params[BK_FORMANT_OSC_BEND]);
+    if (all || param == BK_FORMANT_OSC_BEND)
+        f->bend_mult = voice_semitones(f->params[BK_FORMANT_OSC_BEND]);
 }
 
 bk_status bk_formant_osc_init(bk_formant_osc *f, float sample_rate) {
@@ -65,7 +69,7 @@ bk_status bk_formant_osc_init(bk_formant_osc *f, float sample_rate) {
     memset(f, 0, sizeof(*f));
     f->sample_rate = sample_rate;
     for (int i = 0; i < BK_FORMANT_OSC_NUM_PARAMS; i++) f->params[i] = k_params[i].def;
-    update_derived(f);
+    update_derived(f, -1);
     bk_formant_osc_reset(f);
     return BK_OK;
 }
@@ -78,8 +82,10 @@ void bk_formant_osc_reset(bk_formant_osc *f) {
 
 void bk_formant_osc_set_param(bk_formant_osc *f, int param, float value) {
     if (param < 0 || param >= BK_FORMANT_OSC_NUM_PARAMS) return;
-    f->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(f);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == f->params[param]) return;
+    f->params[param] = v;
+    update_derived(f, param);
 }
 
 float bk_formant_osc_get_param(const bk_formant_osc *f, int param) {

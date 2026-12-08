@@ -42,18 +42,22 @@ static const bk_param_info k_params[BK_AIR_EXCITER_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 1.0f, 0, NULL },
 };
 
-static void update_derived(bk_air_exciter *a) {
-    double sr = a->sample_rate;
-    dsp_svf_make(a->svf, dsp_svf_g((double)a->params[BK_AIR_EXCITER_CROSSOVER], sr, 0.45),
-                 SVF_K);
+static void update_derived(bk_air_exciter *a, int param) {
+    const int all = param < 0;
+    if (all || param == BK_AIR_EXCITER_CROSSOVER)
+        dsp_svf_make(a->svf, dsp_svf_g((double)a->params[BK_AIR_EXCITER_CROSSOVER],
+                                       a->sample_rate, 0.45), SVF_K);
 
-    double heat = (double)a->params[BK_AIR_EXCITER_HEAT];
-    a->drive = 1.0 + heat * 4.0;
-    a->bias = 0.15 * heat;
-    a->tb = tanh(a->bias);
-    a->inorm = 1.0 / (a->drive * (1.0 - a->tb * a->tb));
+    if (all || param == BK_AIR_EXCITER_HEAT) {
+        double heat = (double)a->params[BK_AIR_EXCITER_HEAT];
+        a->drive = 1.0 + heat * 4.0;
+        a->bias = 0.15 * heat;
+        a->tb = tanh(a->bias);
+        a->inorm = 1.0 / (a->drive * (1.0 - a->tb * a->tb));
+    }
 
-    a->gmax = pow(10.0, (double)a->params[BK_AIR_EXCITER_LIFT] / 20.0);
+    if (all || param == BK_AIR_EXCITER_LIFT)
+        a->gmax = pow(10.0, (double)a->params[BK_AIR_EXCITER_LIFT] / 20.0);
 }
 
 bk_status bk_air_exciter_init(bk_air_exciter *a, float sample_rate) {
@@ -65,7 +69,7 @@ bk_status bk_air_exciter_init(bk_air_exciter *a, float sample_rate) {
     a->rel = bk_onepole_tau(0.200, sample_rate);
     a->kg = bk_onepole_tau(0.05, sample_rate);
     for (int i = 0; i < BK_AIR_EXCITER_NUM_PARAMS; i++) a->params[i] = k_params[i].def;
-    update_derived(a);
+    update_derived(a, -1);
     bk_air_exciter_reset(a);
     return BK_OK;
 }
@@ -81,8 +85,10 @@ void bk_air_exciter_reset(bk_air_exciter *a) {
 
 void bk_air_exciter_set_param(bk_air_exciter *a, int param, float value) {
     if (param < 0 || param >= BK_AIR_EXCITER_NUM_PARAMS) return;
-    a->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(a);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == a->params[param]) return;
+    a->params[param] = v;
+    update_derived(a, param);
 }
 
 float bk_air_exciter_get_param(const bk_air_exciter *a, int param) {

@@ -76,6 +76,8 @@ void  bk_sub_osc_note_on(bk_sub_osc *s, float frequency, float velocity);
 void  bk_sub_osc_note_off(bk_sub_osc *s);
 float bk_sub_osc_tick(bk_sub_osc *s);
 void  bk_sub_osc_process(bk_sub_osc *s, float *out, int frames);
+/* Nonzero while a note is held or its release is still above -80 dB. */
+int   bk_sub_osc_active(const bk_sub_osc *s);
 
 extern const bk_unit_class bk_sub_osc_class;
 

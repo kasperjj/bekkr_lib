@@ -56,7 +56,9 @@ void bk_stereo_width_reset(bk_stereo_width *w) {
 
 void bk_stereo_width_set_param(bk_stereo_width *w, int param, float value) {
     if (param < 0 || param >= BK_STEREO_WIDTH_NUM_PARAMS) return;
-    w->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == w->params[param]) return;
+    w->params[param] = v;
     update_derived(w);
 }
 

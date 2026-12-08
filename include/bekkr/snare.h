@@ -88,6 +88,8 @@ void  bk_snare_seed(bk_snare *s, uint32_t seed);
 void  bk_snare_trigger(bk_snare *s, float velocity);
 float bk_snare_tick(bk_snare *s);
 void  bk_snare_process(bk_snare *s, float *out, int frames);
+/* Nonzero while the hit is still sounding (amp envelope above -80 dB). */
+int   bk_snare_active(const bk_snare *s);
 
 extern const bk_unit_class bk_snare_class;
 

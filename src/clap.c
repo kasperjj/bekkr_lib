@@ -42,14 +42,18 @@ static const bk_param_info k_params[BK_CLAP_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.25f, 0, NULL },
 };
 
-static void update_derived(bk_clap *c) {
+static void update_derived(bk_clap *c, int param) {
+    const int all = param < 0;
     double sr = c->sample_rate;
-    double f = c->params[BK_CLAP_TONE];
-    double max_hz = bk_drum_max_hz(sr);
-    if (f > max_hz) f = max_hz;
-    c->g = tan(BK_PI * f / sr);
-    c->burst_coef = bk_onepole_tau(0.008, sr);
-    c->tail_coef = bk_onepole_tau(c->params[BK_CLAP_DECAY], sr);
+    if (all || param == BK_CLAP_TONE) {
+        double f = c->params[BK_CLAP_TONE];
+        double max_hz = bk_drum_max_hz(sr);
+        if (f > max_hz) f = max_hz;
+        c->g = tan(BK_PI * f / sr);
+    }
+    if (all) c->burst_coef = bk_onepole_tau(0.008, sr);
+    if (all || param == BK_CLAP_DECAY)
+        c->tail_coef = bk_onepole_tau(c->params[BK_CLAP_DECAY], sr);
 }
 
 bk_status bk_clap_init(bk_clap *c, float sample_rate) {
@@ -59,7 +63,7 @@ bk_status bk_clap_init(bk_clap *c, float sample_rate) {
     c->seed = DEFAULT_SEED;
     c->noise_gain = bk_drum_noise_gain(sample_rate);
     for (int i = 0; i < BK_CLAP_NUM_PARAMS; i++) c->params[i] = k_params[i].def;
-    update_derived(c);
+    update_derived(c, -1);
     bk_clap_reset(c);
     return BK_OK;
 }
@@ -76,8 +80,10 @@ void bk_clap_reset(bk_clap *c) {
 
 void bk_clap_set_param(bk_clap *c, int param, float value) {
     if (param < 0 || param >= BK_CLAP_NUM_PARAMS) return;
-    c->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(c);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == c->params[param]) return;
+    c->params[param] = v;
+    update_derived(c, param);
 }
 
 float bk_clap_get_param(const bk_clap *c, int param) {
@@ -138,6 +144,10 @@ void bk_clap_process(bk_clap *c, float *out, int frames) {
     for (int i = 0; i < frames; i++) out[i] = bk_clap_tick(c);
 }
 
+int bk_clap_active(const bk_clap *c) {
+    return c->burst_idx < 4 || c->burst_env >= BK_DRUM_SILENT || c->tail_env >= BK_DRUM_SILENT;
+}
+
 /* ── Generic interface ────────────────────────────────────────────── */
 
 static bk_status g_init(void *u, float sr, void *mem, size_t size) {
@@ -156,6 +166,8 @@ static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_clap_trigger((bk_clap *)u, vel);
 }
+
+static int   g_active(const void *u) { return bk_clap_active((const bk_clap *)u); }
 
 const bk_unit_class bk_clap_class = {
     .id = "clap",
@@ -178,5 +190,6 @@ const bk_unit_class bk_clap_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .active = g_active,
     .seed = g_seed,
 };

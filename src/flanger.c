@@ -65,7 +65,9 @@ void bk_flanger_reset(bk_flanger *f) {
 
 void bk_flanger_set_param(bk_flanger *f, int param, float value) {
     if (param < 0 || param >= BK_FLANGER_NUM_PARAMS) return;
-    f->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == f->params[param]) return;
+    f->params[param] = v;
     update_derived(f);
 }
 

@@ -99,6 +99,7 @@ typedef struct bk_bowed_string {
     double gain;           /* smoothed loop gain */
     double onset;          /* extra bite at note start, 1 → 0 */
     int    active;         /* note held */
+    int    quiet;          /* consecutive near-silent samples after release */
 } bk_bowed_string;
 
 size_t bk_bowed_string_memory_size(float sample_rate);
@@ -115,6 +116,9 @@ void  bk_bowed_string_note_on(bk_bowed_string *s, float frequency, float velocit
 void  bk_bowed_string_note_off(bk_bowed_string *s);
 float bk_bowed_string_tick(bk_bowed_string *s);
 void  bk_bowed_string_process(bk_bowed_string *s, float *out, int frames);
+/* Nonzero while the bow is on or the string is still ringing (until it
+ * has stayed below -100 dB for a full trip round the delay lines). */
+int   bk_bowed_string_active(const bk_bowed_string *s);
 
 extern const bk_unit_class bk_bowed_string_class;
 

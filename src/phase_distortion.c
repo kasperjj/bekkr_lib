@@ -72,10 +72,14 @@ static double warp(double p, int shape, double amount) {
     return p;
 }
 
-static void update_derived(bk_phase_distortion *o) {
-    o->glide_coef = voice_glide_coef(o->params[BK_PHASE_DISTORTION_GLIDE], o->sample_rate);
-    o->detune_mult = pow(2.0, (double)o->params[BK_PHASE_DISTORTION_DETUNE] / 1200.0);
-    o->bend_mult = voice_semitones(o->params[BK_PHASE_DISTORTION_BEND]);
+static void update_derived(bk_phase_distortion *o, int param) {
+    const int all = param < 0;
+    if (all || param == BK_PHASE_DISTORTION_GLIDE)
+        o->glide_coef = voice_glide_coef(o->params[BK_PHASE_DISTORTION_GLIDE], o->sample_rate);
+    if (all || param == BK_PHASE_DISTORTION_DETUNE)
+        o->detune_mult = pow(2.0, (double)o->params[BK_PHASE_DISTORTION_DETUNE] / 1200.0);
+    if (all || param == BK_PHASE_DISTORTION_BEND)
+        o->bend_mult = voice_semitones(o->params[BK_PHASE_DISTORTION_BEND]);
 }
 
 bk_status bk_phase_distortion_init(bk_phase_distortion *o, float sample_rate) {
@@ -83,7 +87,7 @@ bk_status bk_phase_distortion_init(bk_phase_distortion *o, float sample_rate) {
     memset(o, 0, sizeof(*o));
     o->sample_rate = sample_rate;
     for (int i = 0; i < BK_PHASE_DISTORTION_NUM_PARAMS; i++) o->params[i] = k_params[i].def;
-    update_derived(o);
+    update_derived(o, -1);
     bk_phase_distortion_reset(o);
     return BK_OK;
 }
@@ -95,8 +99,10 @@ void bk_phase_distortion_reset(bk_phase_distortion *o) {
 
 void bk_phase_distortion_set_param(bk_phase_distortion *o, int param, float value) {
     if (param < 0 || param >= BK_PHASE_DISTORTION_NUM_PARAMS) return;
-    o->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(o);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == o->params[param]) return;
+    o->params[param] = v;
+    update_derived(o, param);
 }
 
 float bk_phase_distortion_get_param(const bk_phase_distortion *o, int param) {

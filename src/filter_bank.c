@@ -62,7 +62,9 @@ void bk_filter_bank_reset(bk_filter_bank *f) {
 
 void bk_filter_bank_set_param(bk_filter_bank *f, int param, float value) {
     if (param < 0 || param >= BK_FILTER_BANK_NUM_PARAMS) return;
-    f->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == f->params[param]) return;
+    f->params[param] = v;
     if (param == BK_FILTER_BANK_Q) update_derived(f);
 }
 

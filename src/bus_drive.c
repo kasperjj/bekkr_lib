@@ -46,7 +46,9 @@ void bk_bus_drive_reset(bk_bus_drive *d) {
 
 void bk_bus_drive_set_param(bk_bus_drive *d, int param, float value) {
     if (param < 0 || param >= BK_BUS_DRIVE_NUM_PARAMS) return;
-    d->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == d->params[param]) return;
+    d->params[param] = v;
     update_derived(d);
 }
 

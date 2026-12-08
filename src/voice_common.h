@@ -100,6 +100,21 @@ static inline void voice_onepole_response(double b, double hz, double sample_rat
     voice_first_order(b, 0.0, b - 1.0, hz, sample_rate, mag, delay);
 }
 
+/* ── Idle detection ───────────────────────────────────────────────────
+ *
+ * Waveguide voices have no envelope floor: their loops decay
+ * exponentially forever. They count as idle once nothing drives them and
+ * the loop signal has stayed below VOICE_SILENT (-100 dBFS) for `span`
+ * samples in a row, at least one full trip round the loop, so nothing
+ * louder is still circulating. Returns the updated run length, saturating
+ * at `span`. */
+#define VOICE_SILENT 1e-5
+
+static inline int voice_quiet_update(int quiet, double level, int span) {
+    if (!(level < VOICE_SILENT)) return 0;
+    return quiet < span ? quiet + 1 : span;
+}
+
 /* Gain per pass of a loop of `period` samples that decays by 60 dB in
  * `t60` seconds. */
 static inline double voice_t60_gain(double period, double t60, double sample_rate) {

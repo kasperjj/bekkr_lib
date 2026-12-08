@@ -64,6 +64,8 @@ float bk_kick_get_param(const bk_kick *k, int param);
 void  bk_kick_trigger(bk_kick *k, float velocity);
 float bk_kick_tick(bk_kick *k);
 void  bk_kick_process(bk_kick *k, float *out, int frames);
+/* Nonzero while the hit is still sounding (amp envelope above -80 dB). */
+int   bk_kick_active(const bk_kick *k);
 
 extern const bk_unit_class bk_kick_class;
 

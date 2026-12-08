@@ -72,10 +72,14 @@ size_t bk_maximizer_memory_size(float sample_rate) {
     return 3 * line;
 }
 
-static void update_derived(bk_maximizer *m) {
-    m->drive_lin = pow(10.0, (double)m->params[BK_MAXIMIZER_DRIVE] / 20.0);
-    m->ceiling_lin = pow(10.0, (double)m->params[BK_MAXIMIZER_CEILING] / 20.0);
-    m->rel_coef = bk_onepole_tau((double)m->params[BK_MAXIMIZER_RELEASE], m->sample_rate);
+static void update_derived(bk_maximizer *m, int param) {
+    const int all = param < 0;
+    if (all || param == BK_MAXIMIZER_DRIVE)
+        m->drive_lin = pow(10.0, (double)m->params[BK_MAXIMIZER_DRIVE] / 20.0);
+    if (all || param == BK_MAXIMIZER_CEILING)
+        m->ceiling_lin = pow(10.0, (double)m->params[BK_MAXIMIZER_CEILING] / 20.0);
+    if (all || param == BK_MAXIMIZER_RELEASE)
+        m->rel_coef = bk_onepole_tau((double)m->params[BK_MAXIMIZER_RELEASE], m->sample_rate);
 }
 
 bk_status bk_maximizer_init(bk_maximizer *m, float sample_rate, void *memory,
@@ -97,7 +101,7 @@ bk_status bk_maximizer_init(bk_maximizer *m, float sample_rate, void *memory,
     kweight_coeffs(m, sample_rate);
 
     for (int i = 0; i < BK_MAXIMIZER_NUM_PARAMS; i++) m->params[i] = k_params[i].def;
-    update_derived(m);
+    update_derived(m, -1);
     bk_maximizer_reset(m);
     return BK_OK;
 }
@@ -118,8 +122,10 @@ void bk_maximizer_reset(bk_maximizer *m) {
 
 void bk_maximizer_set_param(bk_maximizer *m, int param, float value) {
     if (param < 0 || param >= BK_MAXIMIZER_NUM_PARAMS) return;
-    m->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(m);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == m->params[param]) return;
+    m->params[param] = v;
+    update_derived(m, param);
 }
 
 float bk_maximizer_get_param(const bk_maximizer *m, int param) {

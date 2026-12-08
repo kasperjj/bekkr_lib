@@ -41,12 +41,16 @@ static const bk_param_info k_params[BK_FM_VOICE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, -12.0f, 12.0f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_fm_voice *v) {
+static void update_derived(bk_fm_voice *v, int param) {
+    const int all = param < 0;
     double sr = v->sample_rate;
     v->ratio = k_ratios[(int)v->params[BK_FM_VOICE_RATIO]];
-    v->bend_mult = voice_semitones(v->params[BK_FM_VOICE_BEND]);
-    v->amp_coef = bk_onepole_tau(v->params[BK_FM_VOICE_DECAY], sr);
-    v->mod_coef = bk_onepole_tau(v->params[BK_FM_VOICE_MOD_DECAY], sr);
+    if (all || param == BK_FM_VOICE_BEND)
+        v->bend_mult = voice_semitones(v->params[BK_FM_VOICE_BEND]);
+    if (all || param == BK_FM_VOICE_DECAY)
+        v->amp_coef = bk_onepole_tau(v->params[BK_FM_VOICE_DECAY], sr);
+    if (all || param == BK_FM_VOICE_MOD_DECAY)
+        v->mod_coef = bk_onepole_tau(v->params[BK_FM_VOICE_MOD_DECAY], sr);
 }
 
 bk_status bk_fm_voice_init(bk_fm_voice *v, float sample_rate) {
@@ -54,7 +58,7 @@ bk_status bk_fm_voice_init(bk_fm_voice *v, float sample_rate) {
     memset(v, 0, sizeof(*v));
     v->sample_rate = sample_rate;
     for (int i = 0; i < BK_FM_VOICE_NUM_PARAMS; i++) v->params[i] = k_params[i].def;
-    update_derived(v);
+    update_derived(v, -1);
     bk_fm_voice_reset(v);
     return BK_OK;
 }
@@ -69,8 +73,10 @@ void bk_fm_voice_reset(bk_fm_voice *v) {
 
 void bk_fm_voice_set_param(bk_fm_voice *v, int param, float value) {
     if (param < 0 || param >= BK_FM_VOICE_NUM_PARAMS) return;
-    v->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(v);
+    float x = bk_param_sanitize(&k_params[param], value);
+    if (x == v->params[param]) return;
+    v->params[param] = x;
+    update_derived(v, param);
 }
 
 float bk_fm_voice_get_param(const bk_fm_voice *v, int param) {
@@ -114,6 +120,10 @@ void bk_fm_voice_process(bk_fm_voice *v, float *out, int frames) {
     for (int i = 0; i < frames; i++) out[i] = bk_fm_voice_tick(v);
 }
 
+int bk_fm_voice_active(const bk_fm_voice *v) {
+    return v->amp_env >= 0.0001;
+}
+
 /* ── Generic interface ────────────────────────────────────────────── */
 
 static bk_status g_init(void *u, float sr, void *mem, size_t size) {
@@ -128,6 +138,8 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_fm_voice_process((bk_fm_voice *)u, out[0], n);
 }
 static void  g_note_on(void *u, float hz, float vel) { bk_fm_voice_note_on((bk_fm_voice *)u, hz, vel); }
+
+static int   g_active(const void *u) { return bk_fm_voice_active((const bk_fm_voice *)u); }
 
 const bk_unit_class bk_fm_voice_class = {
     .id = "fm_voice",
@@ -150,4 +162,5 @@ const bk_unit_class bk_fm_voice_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .active = g_active,
 };

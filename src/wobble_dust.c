@@ -73,7 +73,9 @@ void bk_wobble_dust_seed(bk_wobble_dust *w, uint32_t seed) {
 
 void bk_wobble_dust_set_param(bk_wobble_dust *w, int param, float value) {
     if (param < 0 || param >= BK_WOBBLE_DUST_NUM_PARAMS) return;
-    w->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == w->params[param]) return;
+    w->params[param] = v;
 }
 
 float bk_wobble_dust_get_param(const bk_wobble_dust *w, int param) {

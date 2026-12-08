@@ -53,24 +53,34 @@ static const bk_param_info k_params[BK_HAT_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.3f, 0, NULL },
 };
 
-static void update_derived(bk_hat *h) {
+static void update_derived(bk_hat *h, int param) {
+    const int all = param < 0;
     const float *p = h->params;
     double sr = h->sample_rate;
-    double mult = pow(2.0, (double)p[BK_HAT_TUNE] / 12.0);
-    for (int i = 0; i < 6; i++) h->dt[i] = k_base_freqs[i] * mult / sr;
+    if (all || param == BK_HAT_TUNE) {
+        double mult = pow(2.0, (double)p[BK_HAT_TUNE] / 12.0);
+        for (int i = 0; i < 6; i++) h->dt[i] = k_base_freqs[i] * mult / sr;
+    }
 
-    double hp = p[BK_HAT_HIGHPASS];
-    if (hp > h->max_hz) hp = h->max_hz;
-    h->g_hp = tan(BK_PI * hp / sr);
+    if (all || param == BK_HAT_HIGHPASS) {
+        double hp = p[BK_HAT_HIGHPASS];
+        if (hp > h->max_hz) hp = h->max_hz;
+        h->g_hp = tan(BK_PI * hp / sr);
+    }
 
-    double bp = p[BK_HAT_TONE];
-    if (bp > h->max_hz) bp = h->max_hz;
-    double q = 0.7 + (double)p[BK_HAT_RESONANCE] * 11.3;
-    h->k_bp = 1.0 / q;
-    h->sqrt_q = sqrt(q);
-    h->g_bp = tan(BK_PI * bp / sr);
+    if (all || param == BK_HAT_RESONANCE) {
+        double q = 0.7 + (double)p[BK_HAT_RESONANCE] * 11.3;
+        h->k_bp = 1.0 / q;
+        h->sqrt_q = sqrt(q);
+    }
+    if (all || param == BK_HAT_TONE) {
+        double bp = p[BK_HAT_TONE];
+        if (bp > h->max_hz) bp = h->max_hz;
+        h->g_bp = tan(BK_PI * bp / sr);
+    }
 
-    h->amp_coef = bk_onepole_tau(p[BK_HAT_DECAY], sr);
+    if (all || param == BK_HAT_DECAY)
+        h->amp_coef = bk_onepole_tau(p[BK_HAT_DECAY], sr);
 }
 
 bk_status bk_hat_init(bk_hat *h, float sample_rate) {
@@ -81,7 +91,7 @@ bk_status bk_hat_init(bk_hat *h, float sample_rate) {
     h->noise_gain = bk_drum_noise_gain(sample_rate);
     h->max_hz = bk_drum_max_hz(sample_rate);
     for (int i = 0; i < BK_HAT_NUM_PARAMS; i++) h->params[i] = k_params[i].def;
-    update_derived(h);
+    update_derived(h, -1);
     bk_hat_reset(h);
     return BK_OK;
 }
@@ -95,8 +105,10 @@ void bk_hat_reset(bk_hat *h) {
 
 void bk_hat_set_param(bk_hat *h, int param, float value) {
     if (param < 0 || param >= BK_HAT_NUM_PARAMS) return;
-    h->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(h);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == h->params[param]) return;
+    h->params[param] = v;
+    update_derived(h, param);
 }
 
 float bk_hat_get_param(const bk_hat *h, int param) {
@@ -146,6 +158,10 @@ void bk_hat_process(bk_hat *h, float *out, int frames) {
     for (int i = 0; i < frames; i++) out[i] = bk_hat_tick(h);
 }
 
+int bk_hat_active(const bk_hat *h) {
+    return h->amp >= BK_DRUM_SILENT;
+}
+
 /* ── Generic interface ────────────────────────────────────────────── */
 
 static bk_status g_init(void *u, float sr, void *mem, size_t size) {
@@ -164,6 +180,8 @@ static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_hat_trigger((bk_hat *)u, vel);
 }
+
+static int   g_active(const void *u) { return bk_hat_active((const bk_hat *)u); }
 
 const bk_unit_class bk_hat_class = {
     .id = "hat",
@@ -186,5 +204,6 @@ const bk_unit_class bk_hat_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .active = g_active,
     .seed = g_seed,
 };

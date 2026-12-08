@@ -345,6 +345,13 @@ static void test_comb_resonator(void) {
 
 /* ── lowpass_gate ─────────────────────────────────────────────────── */
 
+static void test_vocoder_ports(void) {
+    const bk_port_info *c = bk_unit_input(&bk_vocoder_class, 0);
+    const bk_port_info *m = bk_unit_input(&bk_vocoder_class, 1);
+    CHECK(c && strcmp(c->id, "carrier") == 0, "vocoder input 0 is the carrier");
+    CHECK(m && strcmp(m->id, "modulator") == 0, "vocoder input 1 is the modulator");
+}
+
 static void test_lowpass_gate(void) {
     bk_test_unit_class(&bk_lowpass_gate_class);
     bk_lowpass_gate g;
@@ -394,6 +401,26 @@ static void test_lowpass_gate(void) {
     }
     CHECK(rms[1] > 4.0f * rms[0], "lpg brightness tracks level: open %g, shut %g",
           rms[1], rms[0]);
+
+    /* active: dark at rest, lit by a strike, dark again once the gain
+     * has fallen 80 dB; the gate is then effectively shut. */
+    bk_lowpass_gate_init(&g, SR);
+    CHECK(!bk_lowpass_gate_active(&g), "lpg idle before a strike");
+    bk_lowpass_gate_trigger(&g, 1.0f);
+    CHECK(bk_lowpass_gate_active(&g), "lpg active right after a strike");
+    int idle_at = -1;
+    for (int i = 0; i < 20 * 48000 && idle_at < 0; i++) {
+        bk_lowpass_gate_tick(&g, 0.0f);
+        if (i == 4800) CHECK(bk_lowpass_gate_active(&g), "lpg still active 0.1 s in");
+        if (!bk_lowpass_gate_active(&g)) idle_at = i;
+    }
+    CHECK(idle_at > 4800, "lpg goes idle after its decay (%d)", idle_at);
+    pk = 0.0f;
+    for (int i = 0; i < 4800; i++) {
+        float x = 0.5f * sinf(TWO_PI_F * 220.0f * (float)i / SR);
+        pk = fmaxf(pk, fabsf(bk_lowpass_gate_tick(&g, x)));
+    }
+    CHECK(pk < 0.001f, "lpg shut once idle, peak %g", pk);
 }
 
 void test_filters(void) {
@@ -404,6 +431,7 @@ void test_filters(void) {
     test_formant_filter();
     test_filter_bank();
     test_vocoder();
+    test_vocoder_ports();
     test_phaser();
     test_comb_resonator();
     test_lowpass_gate();

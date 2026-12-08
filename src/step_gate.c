@@ -44,10 +44,11 @@ static const bk_param_info k_params[BK_STEP_GATE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 20.0f, 300.0f, 120.0f, 0, NULL },
 };
 
-static void update_derived(bk_step_gate *g) {
+static void update_derived(bk_step_gate *g, int param) {
     g->step_beats = dsp_division_beats((int)g->params[BK_STEP_GATE_DIVISION]);
     g->beat_inc = (double)g->params[BK_STEP_GATE_TEMPO] / 60.0 / g->sample_rate;
-    g->coef = bk_onepole_tau((double)g->params[BK_STEP_GATE_FADE], g->sample_rate);
+    if (param < 0 || param == BK_STEP_GATE_FADE)
+        g->coef = bk_onepole_tau((double)g->params[BK_STEP_GATE_FADE], g->sample_rate);
     g->length = (int)g->params[BK_STEP_GATE_LENGTH];
 }
 
@@ -56,7 +57,7 @@ bk_status bk_step_gate_init(bk_step_gate *g, float sample_rate) {
     memset(g, 0, sizeof(*g));
     g->sample_rate = sample_rate;
     for (int i = 0; i < BK_STEP_GATE_NUM_PARAMS; i++) g->params[i] = k_params[i].def;
-    update_derived(g);
+    update_derived(g, -1);
     return BK_OK;
 }
 
@@ -67,8 +68,10 @@ void bk_step_gate_reset(bk_step_gate *g) {
 
 void bk_step_gate_set_param(bk_step_gate *g, int param, float value) {
     if (param < 0 || param >= BK_STEP_GATE_NUM_PARAMS) return;
-    g->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(g);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == g->params[param]) return;
+    g->params[param] = v;
+    update_derived(g, param);
 }
 
 float bk_step_gate_get_param(const bk_step_gate *g, int param) {

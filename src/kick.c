@@ -34,9 +34,11 @@ static const bk_param_info k_params[BK_KICK_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.3f, 0, NULL },
 };
 
-static void update_derived(bk_kick *k) {
-    k->amp_coef = bk_onepole_tau(k->params[BK_KICK_DECAY], k->sample_rate);
-    k->pitch_coef = bk_onepole_tau(0.030, k->sample_rate);
+static void update_derived(bk_kick *k, int param) {
+    const int all = param < 0;
+    if (all || param == BK_KICK_DECAY)
+        k->amp_coef = bk_onepole_tau(k->params[BK_KICK_DECAY], k->sample_rate);
+    if (all) k->pitch_coef = bk_onepole_tau(0.030, k->sample_rate);
 }
 
 bk_status bk_kick_init(bk_kick *k, float sample_rate) {
@@ -44,7 +46,7 @@ bk_status bk_kick_init(bk_kick *k, float sample_rate) {
     memset(k, 0, sizeof(*k));
     k->sample_rate = sample_rate;
     for (int i = 0; i < BK_KICK_NUM_PARAMS; i++) k->params[i] = k_params[i].def;
-    update_derived(k);
+    update_derived(k, -1);
     bk_kick_reset(k);
     return BK_OK;
 }
@@ -57,8 +59,10 @@ void bk_kick_reset(bk_kick *k) {
 
 void bk_kick_set_param(bk_kick *k, int param, float value) {
     if (param < 0 || param >= BK_KICK_NUM_PARAMS) return;
-    k->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(k);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == k->params[param]) return;
+    k->params[param] = v;
+    update_derived(k, param);
 }
 
 float bk_kick_get_param(const bk_kick *k, int param) {
@@ -94,6 +98,10 @@ void bk_kick_process(bk_kick *k, float *out, int frames) {
     for (int i = 0; i < frames; i++) out[i] = bk_kick_tick(k);
 }
 
+int bk_kick_active(const bk_kick *k) {
+    return k->amp >= BK_DRUM_SILENT;
+}
+
 /* ── Generic interface ────────────────────────────────────────────── */
 
 static bk_status g_init(void *u, float sr, void *mem, size_t size) {
@@ -111,6 +119,8 @@ static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_kick_trigger((bk_kick *)u, vel);
 }
+
+static int   g_active(const void *u) { return bk_kick_active((const bk_kick *)u); }
 
 const bk_unit_class bk_kick_class = {
     .id = "kick",
@@ -132,4 +142,5 @@ const bk_unit_class bk_kick_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .active = g_active,
 };

@@ -63,7 +63,9 @@ void bk_transient_shaper_seed(bk_transient_shaper *t, uint32_t seed) {
 
 void bk_transient_shaper_set_param(bk_transient_shaper *t, int param, float value) {
     if (param < 0 || param >= BK_TRANSIENT_SHAPER_NUM_PARAMS) return;
-    t->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == t->params[param]) return;
+    t->params[param] = v;
 }
 
 float bk_transient_shaper_get_param(const bk_transient_shaper *t, int param) {

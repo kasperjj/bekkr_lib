@@ -41,12 +41,14 @@ static const bk_param_info k_params[BK_TAPE_ECHO_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.4f, 0, NULL },
 };
 
-static void update_derived(bk_tape_echo *e) {
+static void update_derived(bk_tape_echo *e, int param) {
     double sr = e->sample_rate;
     e->base_delay = (double)e->params[BK_TAPE_ECHO_TIME] * sr;
-    /* Older tape darkens the loop: tone 1 (bright) .. 0.3 (dark). */
-    double tone = 1.0 - (double)e->params[BK_TAPE_ECHO_AGE] * 0.7;
-    e->lp_coef = bk_onepole_rescale(0.05 + tone * 0.93, sr);
+    if (param < 0 || param == BK_TAPE_ECHO_AGE) {
+        /* Older tape darkens the loop: tone 1 (bright) .. 0.3 (dark). */
+        double tone = 1.0 - (double)e->params[BK_TAPE_ECHO_AGE] * 0.7;
+        e->lp_coef = bk_onepole_rescale(0.05 + tone * 0.93, sr);
+    }
 }
 
 size_t bk_tape_echo_memory_size(float sample_rate, float max_time) {
@@ -67,7 +69,7 @@ bk_status bk_tape_echo_init(bk_tape_echo *e, float sample_rate, void *memory, si
     e->wow_depth = WOW_REF * k;
     e->flutter_depth = FLUTTER_REF * k;
     for (int i = 0; i < BK_TAPE_ECHO_NUM_PARAMS; i++) e->params[i] = k_params[i].def;
-    update_derived(e);
+    update_derived(e, -1);
     bk_tape_echo_reset(e);
     return BK_OK;
 }
@@ -82,8 +84,10 @@ void bk_tape_echo_reset(bk_tape_echo *e) {
 
 void bk_tape_echo_set_param(bk_tape_echo *e, int param, float value) {
     if (param < 0 || param >= BK_TAPE_ECHO_NUM_PARAMS) return;
-    e->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(e);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == e->params[param]) return;
+    e->params[param] = v;
+    update_derived(e, param);
 }
 
 float bk_tape_echo_get_param(const bk_tape_echo *e, int param) {

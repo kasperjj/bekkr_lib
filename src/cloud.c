@@ -269,7 +269,9 @@ void bk_cloud_reset(bk_cloud *c) {
 
 void bk_cloud_set_param(bk_cloud *c, int param, float value) {
     if (param < 0 || param >= BK_CLOUD_NUM_PARAMS) return;
-    c->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == c->params[param]) return;
+    c->params[param] = v;
     if (param == BK_CLOUD_SET) {
         int set = (int)c->params[BK_CLOUD_SET];
         if (set != c->set) {

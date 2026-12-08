@@ -71,7 +71,9 @@ void bk_noise_seed(bk_noise *n, uint32_t seed) {
 
 void bk_noise_set_param(bk_noise *n, int param, float value) {
     if (param < 0 || param >= BK_NOISE_NUM_PARAMS) return;
-    n->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == n->params[param]) return;
+    n->params[param] = v;
 }
 
 float bk_noise_get_param(const bk_noise *n, int param) {

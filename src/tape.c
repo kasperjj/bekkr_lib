@@ -50,15 +50,19 @@ static const bk_param_info k_params[BK_TAPE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 1.0f, 0, NULL },
 };
 
-static void update_derived(bk_tape *t) {
-    double drive_n = t->params[BK_TAPE_DRIVE];
-    /* 1..6× into the tanh, normalized for small-signal unity; the bias
-     * adds even harmonics. */
-    t->drive_gain = 1.0 + drive_n * 5.0;
-    t->bias = 0.1 * drive_n;
-    t->tb = tanh(t->bias);
-    t->inorm = 1.0 / (t->drive_gain * (1.0 - t->tb * t->tb));
-    t->lp_alpha = exp(-BK_TWO_PI * (double)t->params[BK_TAPE_TONE] / t->sample_rate);
+static void update_derived(bk_tape *t, int param) {
+    const int all = param < 0;
+    if (all || param == BK_TAPE_DRIVE) {
+        double drive_n = t->params[BK_TAPE_DRIVE];
+        /* 1..6× into the tanh, normalized for small-signal unity; the bias
+         * adds even harmonics. */
+        t->drive_gain = 1.0 + drive_n * 5.0;
+        t->bias = 0.1 * drive_n;
+        t->tb = tanh(t->bias);
+        t->inorm = 1.0 / (t->drive_gain * (1.0 - t->tb * t->tb));
+    }
+    if (all || param == BK_TAPE_TONE)
+        t->lp_alpha = exp(-BK_TWO_PI * (double)t->params[BK_TAPE_TONE] / t->sample_rate);
 }
 
 static size_t line_bytes(float sample_rate) {
@@ -88,7 +92,7 @@ bk_status bk_tape_init(bk_tape *t, float sample_rate, void *memory, size_t memor
     t->seed = 0;
 
     for (int i = 0; i < BK_TAPE_NUM_PARAMS; i++) t->params[i] = k_params[i].def;
-    update_derived(t);
+    update_derived(t, -1);
     bk_tape_reset(t);
     return BK_OK;
 }
@@ -112,8 +116,10 @@ void bk_tape_seed(bk_tape *t, uint32_t seed) {
 
 void bk_tape_set_param(bk_tape *t, int param, float value) {
     if (param < 0 || param >= BK_TAPE_NUM_PARAMS) return;
-    t->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(t);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == t->params[param]) return;
+    t->params[param] = v;
+    update_derived(t, param);
 }
 
 float bk_tape_get_param(const bk_tape *t, int param) {

@@ -59,16 +59,22 @@ size_t bk_rumble_memory_size(float sample_rate) {
     return total;
 }
 
-static void update_derived(bk_rumble *rb) {
+static void update_derived(bk_rumble *rb, int param) {
+    const int all = param < 0;
     double sr = rb->sample_rate;
-    double decay_s = rb->params[BK_RUMBLE_DECAY];
-    for (int i = 0; i < BK_RUMBLE_COMBS; i++)
-        rb->fb[i] = pow(0.001, (double)rb->comb[i].len / (decay_s * sr));
-    rb->lp_coef = bk_onepole_hz(rb->params[BK_RUMBLE_TONE], sr);
+    if (all || param == BK_RUMBLE_DECAY) {
+        double decay_s = rb->params[BK_RUMBLE_DECAY];
+        for (int i = 0; i < BK_RUMBLE_COMBS; i++)
+            rb->fb[i] = pow(0.001, (double)rb->comb[i].len / (decay_s * sr));
+    }
+    if (all || param == BK_RUMBLE_TONE)
+        rb->lp_coef = bk_onepole_hz(rb->params[BK_RUMBLE_TONE], sr);
     rb->drive = 1.0 + (double)rb->params[BK_RUMBLE_DRIVE] * 3.0;
-    double shape = rb->params[BK_RUMBLE_DUCK_SHAPE];
-    rb->rel_coef = bk_onepole_tau(0.15 * pow(10.0, shape), sr);
-    rb->curve_exp = 1.0 - shape * 0.7;
+    if (all || param == BK_RUMBLE_DUCK_SHAPE) {
+        double shape = rb->params[BK_RUMBLE_DUCK_SHAPE];
+        rb->rel_coef = bk_onepole_tau(0.15 * pow(10.0, shape), sr);
+        rb->curve_exp = 1.0 - shape * 0.7;
+    }
 }
 
 bk_status bk_rumble_init(bk_rumble *rb, float sample_rate, void *memory, size_t memory_size) {
@@ -87,7 +93,7 @@ bk_status bk_rumble_init(bk_rumble *rb, float sample_rate, void *memory, size_t 
     rb->att_coef = bk_onepole_tau(ATTACK_S, sample_rate);
 
     for (int i = 0; i < BK_RUMBLE_NUM_PARAMS; i++) rb->params[i] = k_params[i].def;
-    update_derived(rb);
+    update_derived(rb, -1);
     bk_rumble_reset(rb);
     return BK_OK;
 }
@@ -103,8 +109,10 @@ void bk_rumble_reset(bk_rumble *rb) {
 
 void bk_rumble_set_param(bk_rumble *rb, int param, float value) {
     if (param < 0 || param >= BK_RUMBLE_NUM_PARAMS) return;
-    rb->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(rb);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == rb->params[param]) return;
+    rb->params[param] = v;
+    update_derived(rb, param);
 }
 
 float bk_rumble_get_param(const bk_rumble *rb, int param) {

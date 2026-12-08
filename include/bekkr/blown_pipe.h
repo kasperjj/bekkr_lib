@@ -94,6 +94,7 @@ typedef struct bk_blown_pipe {
     double noise_gain, margin, offset, jet_bias, harmonics, gain_held, t60_free;
     double env_coef, gain_coef, dc_coef;
     double lp_coef, jlp_coef, bore_len, jet_len, jet_gain, gain_free;   /* per pitch */
+    double loss, threshold;   /* per pitch: loop loss, jet slope that just sustains */
     /* state */
     bk_voice_delay bore, jet;
     uint32_t seed, rng;
@@ -105,6 +106,7 @@ typedef struct bk_blown_pipe {
     double breath;         /* smoothed blowing pressure */
     double gain;           /* smoothed loop gain */
     int    active;         /* breath on */
+    int    quiet;          /* consecutive near-silent samples after release */
 } bk_blown_pipe;
 
 size_t bk_blown_pipe_memory_size(float sample_rate);
@@ -125,6 +127,9 @@ void  bk_blown_pipe_note_on(bk_blown_pipe *p, float frequency, float velocity);
 void  bk_blown_pipe_note_off(bk_blown_pipe *p);
 float bk_blown_pipe_tick(bk_blown_pipe *p);
 void  bk_blown_pipe_process(bk_blown_pipe *p, float *out, int frames);
+/* Nonzero while breath is on or the bore is still ringing (until it
+ * has stayed below -100 dB for a full trip round the delay line). */
+int   bk_blown_pipe_active(const bk_blown_pipe *p);
 
 extern const bk_unit_class bk_blown_pipe_class;
 

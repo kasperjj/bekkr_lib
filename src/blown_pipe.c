@@ -64,6 +64,20 @@ size_t bk_blown_pipe_memory_size(float sample_rate) {
     return 2 * bk_align16((size_t)voice_delay_len(sample_rate) * sizeof(float));
 }
 
+/* Jet gain for the current pitch: the embouchure's margin above the
+ * slope at which the loop just sustains. */
+static void update_jet_gain(bk_blown_pipe *p) {
+    double hz = p->note_freq;
+    if (!(hz > 0.0)) return;
+    double loss = p->loss;
+    /* Small-signal growth per round trip is about 1 + (margin − 1) ·
+     * (1 − loss · END_REFL); low notes take few round trips per second,
+     * so raise their margin until the tone builds at SPEAK_RATE. */
+    double margin = 1.0 + SPEAK_RATE / (hz * (1.0 - loss * END_REFL));
+    if (margin < p->margin) margin = p->margin;
+    p->jet_gain = p->threshold * margin / (1.0 - p->jet_bias * p->jet_bias);
+}
+
 /* Delay lengths, filters and jet gain for the current pitch. */
 static void retune(bk_blown_pipe *p) {
     double hz = p->note_freq;
@@ -84,31 +98,32 @@ static void retune(bk_blown_pipe *p) {
     if (p->bore_len < 1.0) p->bore_len = 1.0;
     if (p->jet_len < 1.0) p->jet_len = 1.0;
 
-    /* Jet slope at which the loop just sustains at the pitch, then the
-     * embouchure's margin above it. */
-    double loss = p->gain_held * lp_mag * dc_mag;
-    double threshold = (1.0 / loss - END_REFL) / (JET_REFL * jet_mag);
-    /* Small-signal growth per round trip is about 1 + (margin − 1) ·
-     * (1 − loss · END_REFL); low notes take few round trips per second,
-     * so raise their margin until the tone builds at SPEAK_RATE. */
-    double margin = 1.0 + SPEAK_RATE / (hz * (1.0 - loss * END_REFL));
-    if (margin < p->margin) margin = p->margin;
-    p->jet_gain = threshold * margin / (1.0 - p->jet_bias * p->jet_bias);
+    /* Jet slope at which the loop just sustains at the pitch. */
+    p->loss = p->gain_held * lp_mag * dc_mag;
+    p->threshold = (1.0 / p->loss - END_REFL) / (JET_REFL * jet_mag);
     p->gain_free = voice_t60_gain(period, p->t60_free, sr);
+    update_jet_gain(p);
 }
 
-static void update_derived(bk_blown_pipe *p) {
+static void update_derived(bk_blown_pipe *p, int param) {
     double b = p->params[BK_BLOWN_PIPE_BREATH];
     double e = p->params[BK_BLOWN_PIPE_EMBOUCHURE];
     double d = p->params[BK_BLOWN_PIPE_DAMPING];
     p->noise_gain = 0.02 + 0.2 * b;
     p->margin = (1.3 + 2.7 * e) * (0.9 + 0.2 * b);
-    p->offset = 0.5 * (1.0 - e);
-    p->jet_bias = tanh(p->offset);
-    p->harmonics = pow(2.0, 5.0 - 3.5 * d);
-    p->gain_held = 0.99 - 0.06 * d;
-    p->t60_free = 0.3 - 0.15 * d;
-    retune(p);
+    if (param < 0 || param == BK_BLOWN_PIPE_EMBOUCHURE) {
+        p->offset = 0.5 * (1.0 - e);
+        p->jet_bias = tanh(p->offset);
+    }
+    if (param < 0 || param == BK_BLOWN_PIPE_DAMPING) {
+        p->harmonics = pow(2.0, 5.0 - 3.5 * d);
+        p->gain_held = 0.99 - 0.06 * d;
+        p->t60_free = 0.3 - 0.15 * d;
+        retune(p);
+    } else {
+        /* Breath and embouchure only move the jet gain, not the tuning. */
+        update_jet_gain(p);
+    }
 }
 
 bk_status bk_blown_pipe_init(bk_blown_pipe *p, float sample_rate,
@@ -126,7 +141,7 @@ bk_status bk_blown_pipe_init(bk_blown_pipe *p, float sample_rate,
     p->gain_coef = bk_onepole_tau(GAIN_TAU, sample_rate);
     p->dc_coef = exp(-BK_TWO_PI * DC_HZ / sample_rate);
     for (int i = 0; i < BK_BLOWN_PIPE_NUM_PARAMS; i++) p->params[i] = k_params[i].def;
-    update_derived(p);
+    update_derived(p, -1);
     bk_blown_pipe_reset(p);
     return BK_OK;
 }
@@ -152,8 +167,10 @@ void bk_blown_pipe_seed(bk_blown_pipe *p, uint32_t seed) {
 
 void bk_blown_pipe_set_param(bk_blown_pipe *p, int param, float value) {
     if (param < 0 || param >= BK_BLOWN_PIPE_NUM_PARAMS) return;
-    p->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(p);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == p->params[param]) return;
+    p->params[param] = v;
+    update_derived(p, param);
 }
 
 float bk_blown_pipe_get_param(const bk_blown_pipe *p, int param) {
@@ -205,11 +222,17 @@ float bk_blown_pipe_tick(bk_blown_pipe *p) {
 
     voice_delay_write(&p->jet, turbulence - JET_REFL * refl);
     voice_delay_write(&p->bore, jet + END_REFL * refl);
+    /* Idle once the breath is gone and the bore has rung out. */
+    p->quiet = p->active ? 0 : voice_quiet_update(p->quiet, fabs(at_end) + amp, p->bore.len);
     return (float)(refl * OUTPUT_GAIN);
 }
 
 void bk_blown_pipe_process(bk_blown_pipe *p, float *out, int frames) {
     for (int i = 0; i < frames; i++) out[i] = bk_blown_pipe_tick(p);
+}
+
+int bk_blown_pipe_active(const bk_blown_pipe *p) {
+    return p->note_freq > 0.0 && (p->active || p->quiet < p->bore.len);
 }
 
 /* ── Generic interface ────────────────────────────────────────────── */
@@ -225,8 +248,10 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_blown_pipe_process((bk_blown_pipe *)u, out[0], n);
 }
 static void  g_note_on(void *u, float hz, float vel) { bk_blown_pipe_note_on((bk_blown_pipe *)u, hz, vel); }
-static void  g_note_off(void *u) { bk_blown_pipe_note_off((bk_blown_pipe *)u); }
+static void  g_note_off(void *u, float hz) { (void)hz; bk_blown_pipe_note_off((bk_blown_pipe *)u); }
 static void  g_seed(void *u, uint32_t seed) { bk_blown_pipe_seed((bk_blown_pipe *)u, seed); }
+
+static int   g_active(const void *u) { return bk_blown_pipe_active((const bk_blown_pipe *)u); }
 
 const bk_unit_class bk_blown_pipe_class = {
     .id = "blown_pipe",
@@ -253,5 +278,6 @@ const bk_unit_class bk_blown_pipe_class = {
     .process = g_process,
     .note_on = g_note_on,
     .note_off = g_note_off,
+    .active = g_active,
     .seed = g_seed,
 };

@@ -41,18 +41,22 @@ static const bk_param_info k_params[BK_DYNAMIC_EQ_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.6f, 0, NULL },
 };
 
-static void update_derived(bk_dynamic_eq *e) {
+static void update_derived(bk_dynamic_eq *e, int param) {
+    const int all = param < 0;
     double sr = e->sample_rate;
-    bk_dyn_speed_coeffs(e->params[BK_DYNAMIC_EQ_SPEED], sr, &e->atk_coef, &e->rel_coef);
+    if (all || param == BK_DYNAMIC_EQ_SPEED)
+        bk_dyn_speed_coeffs(e->params[BK_DYNAMIC_EQ_SPEED], sr, &e->atk_coef, &e->rel_coef);
 
-    double fc = e->params[BK_DYNAMIC_EQ_FREQUENCY];
-    if (fc > 0.45 * sr) fc = 0.45 * sr;
-    double omega = BK_TWO_PI * fc / sr;
-    e->cos_w = cos(omega);
-    e->alpha = sin(omega) / (2.0 * (double)e->params[BK_DYNAMIC_EQ_Q]);
+    if (all || param == BK_DYNAMIC_EQ_FREQUENCY || param == BK_DYNAMIC_EQ_Q) {
+        double fc = e->params[BK_DYNAMIC_EQ_FREQUENCY];
+        if (fc > 0.45 * sr) fc = 0.45 * sr;
+        double omega = BK_TWO_PI * fc / sr;
+        e->cos_w = cos(omega);
+        e->alpha = sin(omega) / (2.0 * (double)e->params[BK_DYNAMIC_EQ_Q]);
 
-    /* Constant 0 dB peak bandpass for the detector. */
-    dsp_biquad_design(e->bp, DSP_BQ_BANDPASS, e->cos_w, e->alpha, 1.0);
+        /* Constant 0 dB peak bandpass for the detector. */
+        dsp_biquad_design(e->bp, DSP_BQ_BANDPASS, e->cos_w, e->alpha, 1.0);
+    }
 }
 
 bk_status bk_dynamic_eq_init(bk_dynamic_eq *e, float sample_rate) {
@@ -60,7 +64,7 @@ bk_status bk_dynamic_eq_init(bk_dynamic_eq *e, float sample_rate) {
     memset(e, 0, sizeof(*e));
     e->sample_rate = sample_rate;
     for (int i = 0; i < BK_DYNAMIC_EQ_NUM_PARAMS; i++) e->params[i] = k_params[i].def;
-    update_derived(e);
+    update_derived(e, -1);
     return BK_OK;
 }
 
@@ -73,8 +77,10 @@ void bk_dynamic_eq_reset(bk_dynamic_eq *e) {
 
 void bk_dynamic_eq_set_param(bk_dynamic_eq *e, int param, float value) {
     if (param < 0 || param >= BK_DYNAMIC_EQ_NUM_PARAMS) return;
-    e->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(e);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == e->params[param]) return;
+    e->params[param] = v;
+    update_derived(e, param);
 }
 
 float bk_dynamic_eq_get_param(const bk_dynamic_eq *e, int param) {

@@ -35,12 +35,15 @@ static const bk_param_info k_params[BK_COMPRESSOR_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LOG, 0.01f, 1.0f, 0.4f, 0, NULL },
 };
 
-static void update_derived(bk_compressor *c) {
+static void update_derived(bk_compressor *c, int param) {
+    const int all = param < 0;
     double sr = c->sample_rate;
     c->thr_db = c->params[BK_COMPRESSOR_THRESHOLD];
     c->ratio = c->params[BK_COMPRESSOR_RATIO];
-    c->atk_coef = bk_onepole_tau((double)c->params[BK_COMPRESSOR_ATTACK], sr);
-    c->rel_coef = bk_onepole_tau((double)c->params[BK_COMPRESSOR_RELEASE], sr);
+    if (all || param == BK_COMPRESSOR_ATTACK)
+        c->atk_coef = bk_onepole_tau((double)c->params[BK_COMPRESSOR_ATTACK], sr);
+    if (all || param == BK_COMPRESSOR_RELEASE)
+        c->rel_coef = bk_onepole_tau((double)c->params[BK_COMPRESSOR_RELEASE], sr);
     /* Partial static makeup: 40% of the reduction a full-scale signal
      * would get, so the level stays roughly put without the pumping of
      * full auto-makeup. */
@@ -52,7 +55,7 @@ bk_status bk_compressor_init(bk_compressor *c, float sample_rate) {
     memset(c, 0, sizeof(*c));
     c->sample_rate = sample_rate;
     for (int i = 0; i < BK_COMPRESSOR_NUM_PARAMS; i++) c->params[i] = k_params[i].def;
-    update_derived(c);
+    update_derived(c, -1);
     return BK_OK;
 }
 
@@ -60,8 +63,10 @@ void bk_compressor_reset(bk_compressor *c) { c->env = 0.0; }
 
 void bk_compressor_set_param(bk_compressor *c, int param, float value) {
     if (param < 0 || param >= BK_COMPRESSOR_NUM_PARAMS) return;
-    c->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(c);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == c->params[param]) return;
+    c->params[param] = v;
+    update_derived(c, param);
 }
 
 float bk_compressor_get_param(const bk_compressor *c, int param) {

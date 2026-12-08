@@ -48,7 +48,9 @@ void bk_tilt_eq_reset(bk_tilt_eq *t) {
 
 void bk_tilt_eq_set_param(bk_tilt_eq *t, int param, float value) {
     if (param < 0 || param >= BK_TILT_EQ_NUM_PARAMS) return;
-    t->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == t->params[param]) return;
+    t->params[param] = v;
     update_derived(t);
 }
 

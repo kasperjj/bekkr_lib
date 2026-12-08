@@ -28,15 +28,19 @@ static const bk_param_info k_params[BK_LADDER_NUM_PARAMS] = {
       BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 1.0f, 1.0f, 2, k_slope_choices },
 };
 
-static void update_derived(bk_ladder *f) {
-    double cutoff = f->params[BK_LADDER_CUTOFF];
-    double nyq_guard = 0.49 * f->sample_rate;
-    if (cutoff > nyq_guard) cutoff = nyq_guard;
-    /* Frequency correction for the one-pole cascade's detuning. */
-    double fc = cutoff * 1.16 / f->sample_rate;
-    f->g = 1.0 - exp(-BK_TWO_PI * fc);
+static void update_derived(bk_ladder *f, int param) {
+    const int all = param < 0;
+    if (all || param == BK_LADDER_CUTOFF) {
+        double cutoff = f->params[BK_LADDER_CUTOFF];
+        double nyq_guard = 0.49 * f->sample_rate;
+        if (cutoff > nyq_guard) cutoff = nyq_guard;
+        /* Frequency correction for the one-pole cascade's detuning. */
+        double fc = cutoff * 1.16 / f->sample_rate;
+        f->g = 1.0 - exp(-BK_TWO_PI * fc);
+    }
     f->k = 4.0 * (double)f->params[BK_LADDER_RESONANCE];
-    f->drive = pow(10.0, (double)f->params[BK_LADDER_DRIVE] / 20.0);
+    if (all || param == BK_LADDER_DRIVE)
+        f->drive = pow(10.0, (double)f->params[BK_LADDER_DRIVE] / 20.0);
     f->stages = (f->params[BK_LADDER_SLOPE] < 0.5f) ? 2 : 4;
 }
 
@@ -45,7 +49,7 @@ bk_status bk_ladder_init(bk_ladder *f, float sample_rate) {
     memset(f, 0, sizeof(*f));
     f->sample_rate = sample_rate;
     for (int i = 0; i < BK_LADDER_NUM_PARAMS; i++) f->params[i] = k_params[i].def;
-    update_derived(f);
+    update_derived(f, -1);
     return BK_OK;
 }
 
@@ -56,8 +60,10 @@ void bk_ladder_reset(bk_ladder *f) {
 
 void bk_ladder_set_param(bk_ladder *f, int param, float value) {
     if (param < 0 || param >= BK_LADDER_NUM_PARAMS) return;
-    f->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(f);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == f->params[param]) return;
+    f->params[param] = v;
+    update_derived(f, param);
 }
 
 float bk_ladder_get_param(const bk_ladder *f, int param) {

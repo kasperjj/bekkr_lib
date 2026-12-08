@@ -67,11 +67,13 @@ size_t bk_hall_memory_size(float sample_rate) {
     return total;
 }
 
-static void update_derived(bk_hall *h) {
+static void update_derived(bk_hall *h, int param) {
     h->decay = (double)h->params[BK_HALL_DECAY] * 0.95;
     h->size_factor = 0.4 + (double)h->params[BK_HALL_SIZE] * 0.6;
-    double cutoff = 12000.0 * pow(800.0 / 12000.0, (double)h->params[BK_HALL_DAMPING]);
-    h->damp_alpha = exp(-BK_TWO_PI * cutoff / h->sample_rate);
+    if (param < 0 || param == BK_HALL_DAMPING) {
+        double cutoff = 12000.0 * pow(800.0 / 12000.0, (double)h->params[BK_HALL_DAMPING]);
+        h->damp_alpha = exp(-BK_TWO_PI * cutoff / h->sample_rate);
+    }
 }
 
 bk_status bk_hall_init(bk_hall *h, float sample_rate, void *memory, size_t memory_size) {
@@ -95,7 +97,7 @@ bk_status bk_hall_init(bk_hall *h, float sample_rate, void *memory, size_t memor
     h->lfo_inc = LFO_HZ / (double)sample_rate;
 
     for (int i = 0; i < BK_HALL_NUM_PARAMS; i++) h->params[i] = k_params[i].def;
-    update_derived(h);
+    update_derived(h, -1);
     bk_hall_reset(h);
     return BK_OK;
 }
@@ -111,8 +113,10 @@ void bk_hall_reset(bk_hall *h) {
 
 void bk_hall_set_param(bk_hall *h, int param, float value) {
     if (param < 0 || param >= BK_HALL_NUM_PARAMS) return;
-    h->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(h);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == h->params[param]) return;
+    h->params[param] = v;
+    update_derived(h, param);
 }
 
 float bk_hall_get_param(const bk_hall *h, int param) {

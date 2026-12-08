@@ -107,6 +107,30 @@ typedef struct bk_delay_line {
     int    pos;   /* next write position */
 } bk_delay_line;
 
+/* ── Port description ─────────────────────────────────────────────────
+ *
+ * Inputs and outputs carry either audio or control signals. Both run at
+ * the audio rate; the difference is meaning and range. Audio is nominally
+ * -1 .. 1. Control signals (LFOs, envelopes, sequencers) declare their
+ * range: typically 0 .. 1 (unipolar) or -1 .. 1 (bipolar), or a unit such
+ * as semitones. Hosts use the range to scale modulation (see
+ * bk_param_modulate). */
+
+typedef enum bk_port_kind {
+    BK_PORT_AUDIO = 0,
+    BK_PORT_CONTROL
+} bk_port_kind;
+
+typedef struct bk_port_info {
+    const char *id;           /* stable machine name, e.g. "out", "inverted" */
+    const char *name;         /* display name */
+    const char *unit;         /* "" for audio and plain 0..1 / -1..1 control */
+    const char *description;
+    bk_port_kind kind;
+    float min;                /* nominal range */
+    float max;
+} bk_port_info;
+
 /* ── Unit flags ───────────────────────────────────────────────────── */
 
 /* The unit makes sound of its own even when its input is silent (e.g.
@@ -135,8 +159,13 @@ typedef struct bk_unit_class {
     const char *category;     /* "oscillator", "filter", "delay", "reverb", ... */
     const char *description;  /* what it sounds like and when to use it */
     const char *references;   /* literature the design draws on, or NULL */
-    int num_inputs;           /* audio input channels */
-    int num_outputs;          /* audio output channels */
+    int num_inputs;           /* input channels */
+    int num_outputs;          /* output channels */
+    /* Optional per-channel descriptions; NULL means every channel is
+     * audio (-1 .. 1). Use bk_unit_input()/bk_unit_output() to read them
+     * with the defaults filled in. */
+    const bk_port_info *inputs;
+    const bk_port_info *outputs;
     int num_params;
     const bk_param_info *params;
     size_t state_size;        /* sizeof(bk_<name>) */
@@ -154,9 +183,18 @@ typedef struct bk_unit_class {
 
     /* Optional note input; NULL when the unit takes no notes. Pitched
      * voices start (or glide to) `frequency` Hz; percussion ignores the
-     * frequency and fires. `velocity` is 0 .. 1. */
+     * frequency and fires. `velocity` is 0 .. 1. note_off names the
+     * released note's frequency: polyphonic units release that note,
+     * monophonic ones may release only if it is the sounding note or
+     * simply release. Envelopes treat note_on/note_off as their gate. */
     void  (*note_on)(void *unit, float frequency, float velocity);
-    void  (*note_off)(void *unit);
+    void  (*note_off)(void *unit, float frequency);
+
+    /* Optional: nonzero while the unit may still produce output with no
+     * further input or notes (a voice still sounding, an envelope not yet
+     * idle). Lets voice allocators reuse finished voices. NULL means
+     * unknown; hosts fall back to watching the output level. */
+    int   (*active)(const void *unit);
 
     /* Optional; NULL when the unit uses no randomness. See
      * bk_<name>_seed above. */
@@ -172,6 +210,25 @@ const bk_unit_class *bk_unit_at(int index);
 const bk_unit_class *bk_unit_find(const char *id);
 /* Index of a param by `id`, or -1. */
 int bk_param_find(const bk_unit_class *cls, const char *param_id);
+
+/* Port description with defaults filled in (audio, -1 .. 1, ids "in",
+ * "in_left", ... ). Returns NULL for an out-of-range index. */
+const bk_port_info *bk_unit_input(const bk_unit_class *cls, int index);
+const bk_port_info *bk_unit_output(const bk_unit_class *cls, int index);
+
+/* ── Param scaling and modulation ─────────────────────────────────────
+ *
+ * Normalized values run 0 .. 1 along the param's curve: linear params
+ * map linearly, log params evenly in ratio (octaves for Hz), discrete
+ * params round. */
+float bk_param_to_normalized(const bk_param_info *info, float value);
+float bk_param_from_normalized(const bk_param_info *info, float normalized);
+
+/* Offset `base` by `amount` in normalized units along the param's curve
+ * and clamp to the range: amount 0.1 on a log cutoff moves it a tenth of
+ * its octave span. A modulator typically passes source × depth, with the
+ * source scaled to -1 .. 1 or 0 .. 1. */
+float bk_param_modulate(const bk_param_info *info, float base, float amount);
 
 /* ── Optional heap helpers ────────────────────────────────────────────
  *

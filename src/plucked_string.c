@@ -15,6 +15,7 @@
 
 #include "dsp_rng.h"
 #include "internal.h"
+#include "voice_common.h"
 #include "bekkr/plucked_string.h"
 
 /* ── Karplus–Strong loop ──────────────────────────────────────────────
@@ -82,15 +83,18 @@ size_t bk_plucked_string_memory_size(float sample_rate) {
     return (size_t)bk_scale_len(LOOP_LEN_REF, sample_rate) * sizeof(float);
 }
 
-static void update_derived(bk_plucked_string *s) {
+static void update_derived(bk_plucked_string *s, int param) {
+    const int all = param < 0;
     double sr = s->sample_rate;
     s->loop_gain = 0.95 + (double)s->params[BK_PLUCKED_STRING_DECAY] * 0.049;
     /* Damping 0..1 → one-pole coefficient 0.95 (bright) .. 0.10 (dull)
      * at 44.1 kHz, rescaled so the cutoff holds at any rate. */
-    s->damp_coef = bk_onepole_rescale(
-        0.95 - (double)s->params[BK_PLUCKED_STRING_DAMPING] * 0.85, sr);
-    s->smooth_coef = bk_onepole_rescale(
-        0.05 + (double)s->params[BK_PLUCKED_STRING_HARDNESS] * 0.95, sr);
+    if (all || param == BK_PLUCKED_STRING_DAMPING)
+        s->damp_coef = bk_onepole_rescale(
+            0.95 - (double)s->params[BK_PLUCKED_STRING_DAMPING] * 0.85, sr);
+    if (all || param == BK_PLUCKED_STRING_HARDNESS)
+        s->smooth_coef = bk_onepole_rescale(
+            0.05 + (double)s->params[BK_PLUCKED_STRING_HARDNESS] * 0.95, sr);
 }
 
 bk_status bk_plucked_string_init(bk_plucked_string *s, float sample_rate,
@@ -102,7 +106,7 @@ bk_status bk_plucked_string_init(bk_plucked_string *s, float sample_rate,
     s->loop.buf = (float *)memory;
     s->loop.cap = bk_scale_len(LOOP_LEN_REF, sample_rate);
     for (int i = 0; i < BK_PLUCKED_STRING_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
-    update_derived(s);
+    update_derived(s, -1);
     bk_plucked_string_reset(s);
     return BK_OK;
 }
@@ -128,8 +132,10 @@ void bk_plucked_string_seed(bk_plucked_string *s, uint32_t seed) {
 
 void bk_plucked_string_set_param(bk_plucked_string *s, int param, float value) {
     if (param < 0 || param >= BK_PLUCKED_STRING_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(s);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
+    update_derived(s, param);
 }
 
 float bk_plucked_string_get_param(const bk_plucked_string *s, int param) {
@@ -164,6 +170,7 @@ static void pluck(bk_plucked_string *s) {
     l->pos = 0;
     l->lp = 0.0;
     s->pending = 0;
+    s->quiet = 0;
 }
 
 float bk_plucked_string_tick(bk_plucked_string *s) {
@@ -174,11 +181,17 @@ float bk_plucked_string_tick(bk_plucked_string *s) {
     float curr = l->buf[l->pos];
     double out = loop_filter(l, curr, s->damp_coef, s->loop_gain);
     loop_write_advance(l, out);
+    /* The whole loop passes the read point once per period. */
+    s->quiet = voice_quiet_update(s->quiet, fabs((double)curr), l->period + 2);
     return curr;
 }
 
 void bk_plucked_string_process(bk_plucked_string *s, float *out, int frames) {
     for (int i = 0; i < frames; i++) out[i] = bk_plucked_string_tick(s);
+}
+
+int bk_plucked_string_active(const bk_plucked_string *s) {
+    return s->pending || (s->loop.period > 0 && s->quiet < s->loop.period + 2);
 }
 
 /* ── Generic interface ────────────────────────────────────────────── */
@@ -197,6 +210,8 @@ static void  g_note_on(void *u, float hz, float vel) {
     bk_plucked_string_note_on((bk_plucked_string *)u, hz, vel);
 }
 static void  g_seed(void *u, uint32_t seed) { bk_plucked_string_seed((bk_plucked_string *)u, seed); }
+
+static int   g_active(const void *u) { return bk_plucked_string_active((const bk_plucked_string *)u); }
 
 const bk_unit_class bk_plucked_string_class = {
     .id = "plucked_string",
@@ -221,5 +236,6 @@ const bk_unit_class bk_plucked_string_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .active = g_active,
     .seed = g_seed,
 };

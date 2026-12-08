@@ -45,7 +45,9 @@ void bk_multiband_imager_reset(bk_multiband_imager *m) {
 
 void bk_multiband_imager_set_param(bk_multiband_imager *m, int param, float value) {
     if (param < 0 || param >= BK_MULTIBAND_IMAGER_NUM_PARAMS) return;
-    m->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == m->params[param]) return;
+    m->params[param] = v;
 }
 
 float bk_multiband_imager_get_param(const bk_multiband_imager *m, int param) {

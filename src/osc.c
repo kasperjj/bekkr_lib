@@ -31,11 +31,16 @@ static const bk_param_info k_params[BK_OSC_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, -12.0f, 12.0f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_osc *o) {
-    double glide = o->params[BK_OSC_GLIDE];
-    o->glide_coef = (glide <= 0.0) ? 1.0 : bk_onepole_tau(glide, o->sample_rate);
-    double cents = (double)o->params[BK_OSC_DETUNE] + 100.0 * (double)o->params[BK_OSC_BEND];
-    o->pitch_mult = pow(2.0, cents / 1200.0);
+static void update_derived(bk_osc *o, int param) {
+    const int all = param < 0;
+    if (all || param == BK_OSC_GLIDE) {
+        double glide = o->params[BK_OSC_GLIDE];
+        o->glide_coef = (glide <= 0.0) ? 1.0 : bk_onepole_tau(glide, o->sample_rate);
+    }
+    if (all || param == BK_OSC_DETUNE || param == BK_OSC_BEND) {
+        double cents = (double)o->params[BK_OSC_DETUNE] + 100.0 * (double)o->params[BK_OSC_BEND];
+        o->pitch_mult = pow(2.0, cents / 1200.0);
+    }
 }
 
 bk_status bk_osc_init(bk_osc *o, float sample_rate) {
@@ -43,7 +48,7 @@ bk_status bk_osc_init(bk_osc *o, float sample_rate) {
     memset(o, 0, sizeof(*o));
     o->sample_rate = sample_rate;
     for (int i = 0; i < BK_OSC_NUM_PARAMS; i++) o->params[i] = k_params[i].def;
-    update_derived(o);
+    update_derived(o, -1);
     bk_osc_reset(o);
     return BK_OK;
 }
@@ -55,8 +60,10 @@ void bk_osc_reset(bk_osc *o) {
 
 void bk_osc_set_param(bk_osc *o, int param, float value) {
     if (param < 0 || param >= BK_OSC_NUM_PARAMS) return;
-    o->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(o);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == o->params[param]) return;
+    o->params[param] = v;
+    update_derived(o, param);
 }
 
 float bk_osc_get_param(const bk_osc *o, int param) {

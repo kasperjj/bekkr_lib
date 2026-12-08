@@ -89,6 +89,8 @@ void  bk_hat_seed(bk_hat *h, uint32_t seed);
 void  bk_hat_trigger(bk_hat *h, float velocity);
 float bk_hat_tick(bk_hat *h);
 void  bk_hat_process(bk_hat *h, float *out, int frames);
+/* Nonzero while the hit is still sounding (amp envelope above -80 dB). */
+int   bk_hat_active(const bk_hat *h);
 
 extern const bk_unit_class bk_hat_class;
 

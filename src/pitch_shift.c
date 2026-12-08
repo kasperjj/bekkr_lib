@@ -37,8 +37,9 @@ static const bk_param_info k_params[BK_PITCH_SHIFT_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_pitch_shift *p) {
-    p->rate = pow(2.0, (double)p->params[BK_PITCH_SHIFT_SHIFT] / 12.0);
+static void update_derived(bk_pitch_shift *p, int param) {
+    if (param < 0 || param == BK_PITCH_SHIFT_SHIFT)
+        p->rate = pow(2.0, (double)p->params[BK_PITCH_SHIFT_SHIFT] / 12.0);
     int g = (int)((double)p->params[BK_PITCH_SHIFT_GRAIN] * p->sample_rate + 0.5);
     if (g < MIN_GRAIN) g = MIN_GRAIN;
     if (g > p->max_grain) g = p->max_grain;
@@ -66,7 +67,7 @@ bk_status bk_pitch_shift_init(bk_pitch_shift *p, float sample_rate, void *memory
     p->buf_len = bk_scale_len(BUF_LEN_REF, sample_rate);
     p->max_grain = bk_scale_len(MAX_GRAIN_REF, sample_rate);
     for (int i = 0; i < BK_PITCH_SHIFT_NUM_PARAMS; i++) p->params[i] = k_params[i].def;
-    update_derived(p);
+    update_derived(p, -1);
     bk_pitch_shift_reset(p);
     return BK_OK;
 }
@@ -82,8 +83,10 @@ void bk_pitch_shift_reset(bk_pitch_shift *p) {
 
 void bk_pitch_shift_set_param(bk_pitch_shift *p, int param, float value) {
     if (param < 0 || param >= BK_PITCH_SHIFT_NUM_PARAMS) return;
-    p->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(p);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == p->params[param]) return;
+    p->params[param] = v;
+    update_derived(p, param);
 }
 
 float bk_pitch_shift_get_param(const bk_pitch_shift *p, int param) {

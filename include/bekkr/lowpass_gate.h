@@ -66,6 +66,9 @@ float bk_lowpass_gate_get_param(const bk_lowpass_gate *g, int param);
 void  bk_lowpass_gate_trigger(bk_lowpass_gate *g, float velocity);
 float bk_lowpass_gate_tick(bk_lowpass_gate *g, float in);
 void  bk_lowpass_gate_process(bk_lowpass_gate *g, const float *in, float *out, int frames);
+/* Nonzero while the photocell is still lit after a strike (its gain
+ * above -80 dB). Once it is dark the gate rests at its offset level. */
+int   bk_lowpass_gate_active(const bk_lowpass_gate *g);
 /* Current gate openness 0 .. 1 (offset included), e.g. to drive other
  * modulation from the same strike. */
 float bk_lowpass_gate_get_level(const bk_lowpass_gate *g);

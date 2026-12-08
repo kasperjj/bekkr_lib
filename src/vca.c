@@ -30,10 +30,11 @@ static const bk_param_info k_params[BK_VCA_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 13.9794f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_vca *v) {
+static void update_derived(bk_vca *v, int param) {
     double g = v->params[BK_VCA_GAIN];
     v->target = g * g;
-    v->drive = pow(10.0, (double)v->params[BK_VCA_DRIVE] / 20.0);
+    if (param < 0 || param == BK_VCA_DRIVE)
+        v->drive = pow(10.0, (double)v->params[BK_VCA_DRIVE] / 20.0);
 }
 
 bk_status bk_vca_init(bk_vca *v, float sample_rate) {
@@ -43,7 +44,7 @@ bk_status bk_vca_init(bk_vca *v, float sample_rate) {
     v->open_coef = bk_onepole_tau(OPEN_S, sample_rate);
     v->close_coef = bk_onepole_tau(CLOSE_S, sample_rate);
     for (int i = 0; i < BK_VCA_NUM_PARAMS; i++) v->params[i] = k_params[i].def;
-    update_derived(v);
+    update_derived(v, -1);
     return BK_OK;
 }
 
@@ -51,8 +52,10 @@ void bk_vca_reset(bk_vca *v) { v->current = 0.0; }
 
 void bk_vca_set_param(bk_vca *v, int param, float value) {
     if (param < 0 || param >= BK_VCA_NUM_PARAMS) return;
-    v->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(v);
+    float x = bk_param_sanitize(&k_params[param], value);
+    if (x == v->params[param]) return;
+    v->params[param] = x;
+    update_derived(v, param);
 }
 
 float bk_vca_get_param(const bk_vca *v, int param) {

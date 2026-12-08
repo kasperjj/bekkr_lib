@@ -81,6 +81,7 @@ typedef struct bk_plucked_string {
     double note_freq;      /* 0 = no note yet */
     double velocity;
     int    pending;        /* pluck on the next tick */
+    int    quiet;          /* consecutive near-silent samples (idle detection) */
 } bk_plucked_string;
 
 size_t bk_plucked_string_memory_size(float sample_rate);
@@ -99,6 +100,9 @@ float bk_plucked_string_get_param(const bk_plucked_string *s, int param);
 void  bk_plucked_string_note_on(bk_plucked_string *s, float frequency, float velocity);
 float bk_plucked_string_tick(bk_plucked_string *s);
 void  bk_plucked_string_process(bk_plucked_string *s, float *out, int frames);
+/* Nonzero while the string is still ringing (until the loop has stayed
+ * below -100 dB for a full period). */
+int   bk_plucked_string_active(const bk_plucked_string *s);
 
 extern const bk_unit_class bk_plucked_string_class;
 

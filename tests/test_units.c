@@ -181,8 +181,71 @@ static void test_plate(void) {
     free(mem);
 }
 
+/* set_param memoizes and recomputes only what a param affects: the
+ * resulting state must depend only on the final param values. Unit A
+ * gets each value once; unit B gets other values first, then the same
+ * finals in reverse order, each repeated. Both must render the same. */
+static void test_set_param_memo(void) {
+    const float sr = 48000.0f;
+    const int n = 4096;
+    enum { MAXP = 8 };
+    float *in[MAXP], *oa[MAXP], *ob[MAXP];
+    for (int c = 0; c < MAXP; c++) {
+        in[c] = (float *)malloc((size_t)n * sizeof(float));
+        oa[c] = (float *)calloc((size_t)n, sizeof(float));
+        ob[c] = (float *)calloc((size_t)n, sizeof(float));
+        for (int i = 0; i < n; i++) in[c][i] = 0.5f * bk_test_noise();
+    }
+    for (int k = 0; k < bk_unit_count(); k++) {
+        const bk_unit_class *cls = bk_unit_at(k);
+        void *a = bk_unit_new(cls, sr), *b = bk_unit_new(cls, sr);
+        if (!a || !b) { CHECK(0, "%s: alloc", cls->id); bk_unit_free(a); bk_unit_free(b); continue; }
+        const int np = cls->num_params;
+        for (int i = 0; i < np; i++) {
+            const bk_param_info *p = &cls->params[i];
+            float other = p->min + 0.83f * (p->max - p->min);
+            cls->set_param(b, i, other);
+            cls->set_param(b, i, p->max);
+        }
+        for (int i = 0; i < np; i++) {
+            const bk_param_info *p = &cls->params[i];
+            cls->set_param(a, i, p->min + 0.37f * (p->max - p->min));
+        }
+        for (int i = np - 1; i >= 0; i--) {
+            const bk_param_info *p = &cls->params[i];
+            for (int r = 0; r < 3; r++) cls->set_param(b, i, p->min + 0.37f * (p->max - p->min));
+        }
+        for (int i = 0; i < np; i++)
+            CHECK(cls->get_param(a, i) == cls->get_param(b, i), "%s.%s: memo value",
+                  cls->id, cls->params[i].id);
+        cls->reset(a);
+        cls->reset(b);
+        if (cls->note_on) { cls->note_on(a, 220.0f, 0.8f); cls->note_on(b, 220.0f, 0.8f); }
+        cls->process(a, cls->num_inputs ? (const float *const *)in : NULL, oa, n);
+        cls->process(b, cls->num_inputs ? (const float *const *)in : NULL, ob, n);
+        int same = 1;
+        for (int c = 0; c < cls->num_outputs; c++)
+            if (memcmp(oa[c], ob[c], (size_t)n * sizeof(float)) != 0) same = 0;
+        CHECK(same, "%s: output depends on set_param history", cls->id);
+
+        /* Re-setting the current values mid-stream changes nothing. */
+        for (int i = 0; i < np; i++) cls->set_param(b, i, cls->get_param(b, i));
+        cls->process(a, cls->num_inputs ? (const float *const *)in : NULL, oa, n);
+        cls->process(b, cls->num_inputs ? (const float *const *)in : NULL, ob, n);
+        same = 1;
+        for (int c = 0; c < cls->num_outputs; c++)
+            if (memcmp(oa[c], ob[c], (size_t)n * sizeof(float)) != 0) same = 0;
+        CHECK(same, "%s: re-setting a param to its value changed the output", cls->id);
+        bk_unit_free(a);
+        bk_unit_free(b);
+    }
+    for (int c = 0; c < MAXP; c++) { free(in[c]); free(oa[c]); free(ob[c]); }
+}
+
 /* Batch test entry points (tests/test_<batch>.c). */
 void test_buffer(void);
+void test_modsources(void);
+void test_envelopes(void);
 void test_distortion(void);
 void test_drums(void);
 void test_dynamics(void);
@@ -194,11 +257,14 @@ void test_voices(void);
 int main(void) {
     test_helpers();
     test_registry();
+    test_set_param_memo();
     test_osc();
     test_ladder();
     test_delay();
     test_plate();
     test_buffer();
+    test_modsources();
+    test_envelopes();
     test_distortion();
     test_drums();
     test_dynamics();

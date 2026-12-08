@@ -48,19 +48,26 @@ static const bk_param_info k_params[BK_MULTITAP_DELAY_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.3f, 0, NULL },
 };
 
-static void update_tap(bk_multitap_delay *d, int i) {
+/* Recompute tap `i`'s derived values for its param `which` (0 time,
+ * 1 pan, 2 filter), or all of them when `which` < 0. */
+static void update_tap(bk_multitap_delay *d, int i, int which) {
     bk_multitap_delay_tap *t = &d->taps[i];
     const float *p = &d->params[i * 3];
     const double sr = d->sample_rate;
 
-    double len = (double)p[0] * sr;
-    double max_len = (double)(d->buf_len - 2);
-    t->target_len = len > max_len ? max_len : len;
+    if (which < 0 || which == 0) {
+        double len = (double)p[0] * sr;
+        double max_len = (double)(d->buf_len - 2);
+        t->target_len = len > max_len ? max_len : len;
+    }
 
-    double angle = ((double)p[1] + 1.0) * BK_PI * 0.25;   /* 0 .. π/2 */
-    t->gain_l = cos(angle);
-    t->gain_r = sin(angle);
+    if (which < 0 || which == 1) {
+        double angle = ((double)p[1] + 1.0) * BK_PI * 0.25;   /* 0 .. π/2 */
+        t->gain_l = cos(angle);
+        t->gain_r = sin(angle);
+    }
 
+    if (which >= 0 && which != 2) return;
     float filt = p[2];
     t->filter_on = (filt <= -FILTER_DEADZONE || filt >= FILTER_DEADZONE);
     if (!t->filter_on) return;
@@ -73,7 +80,7 @@ static void update_tap(bk_multitap_delay *d, int i) {
 }
 
 static void update_derived(bk_multitap_delay *d) {
-    for (int i = 0; i < 3; i++) update_tap(d, i);
+    for (int i = 0; i < 3; i++) update_tap(d, i, -1);
     /* Capped below 1 so the loop stays stable whatever the filters do. */
     d->feedback = (double)d->params[BK_MULTITAP_DELAY_FEEDBACK] * 0.85;
 }
@@ -113,9 +120,12 @@ void bk_multitap_delay_reset(bk_multitap_delay *d) {
 
 void bk_multitap_delay_set_param(bk_multitap_delay *d, int param, float value) {
     if (param < 0 || param >= BK_MULTITAP_DELAY_NUM_PARAMS) return;
-    d->params[param] = bk_param_sanitize(&k_params[param], value);
-    if (param < 9) update_tap(d, param / 3);
-    else update_derived(d);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == d->params[param]) return;
+    d->params[param] = v;
+    if (param < 9) update_tap(d, param / 3, param % 3);
+    else if (param == BK_MULTITAP_DELAY_FEEDBACK)
+        d->feedback = (double)d->params[BK_MULTITAP_DELAY_FEEDBACK] * 0.85;
 }
 
 float bk_multitap_delay_get_param(const bk_multitap_delay *d, int param) {

@@ -32,11 +32,15 @@ static const bk_param_info k_params[BK_SVF_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 20.0f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_svf *f) {
-    double q = 0.5 + (double)f->params[BK_SVF_RESONANCE] * 19.5;
-    double g = dsp_svf_g(f->params[BK_SVF_CUTOFF], f->sample_rate, 0.49);
-    dsp_svf_make(f->coef, g, 1.0 / q);
-    f->drive = pow(10.0, (double)f->params[BK_SVF_DRIVE] / 20.0);
+static void update_derived(bk_svf *f, int param) {
+    const int all = param < 0;
+    if (all || param == BK_SVF_CUTOFF || param == BK_SVF_RESONANCE) {
+        double q = 0.5 + (double)f->params[BK_SVF_RESONANCE] * 19.5;
+        double g = dsp_svf_g(f->params[BK_SVF_CUTOFF], f->sample_rate, 0.49);
+        dsp_svf_make(f->coef, g, 1.0 / q);
+    }
+    if (all || param == BK_SVF_DRIVE)
+        f->drive = pow(10.0, (double)f->params[BK_SVF_DRIVE] / 20.0);
     f->mode = (int)f->params[BK_SVF_MODE];
 }
 
@@ -45,7 +49,7 @@ bk_status bk_svf_init(bk_svf *f, float sample_rate) {
     memset(f, 0, sizeof(*f));
     f->sample_rate = sample_rate;
     for (int i = 0; i < BK_SVF_NUM_PARAMS; i++) f->params[i] = k_params[i].def;
-    update_derived(f);
+    update_derived(f, -1);
     return BK_OK;
 }
 
@@ -55,8 +59,10 @@ void bk_svf_reset(bk_svf *f) {
 
 void bk_svf_set_param(bk_svf *f, int param, float value) {
     if (param < 0 || param >= BK_SVF_NUM_PARAMS) return;
-    f->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(f);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == f->params[param]) return;
+    f->params[param] = v;
+    update_derived(f, param);
 }
 
 float bk_svf_get_param(const bk_svf *f, int param) {

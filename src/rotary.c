@@ -61,7 +61,9 @@ void bk_rotary_reset(bk_rotary *r) {
 
 void bk_rotary_set_param(bk_rotary *r, int param, float value) {
     if (param < 0 || param >= BK_ROTARY_NUM_PARAMS) return;
-    r->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == r->params[param]) return;
+    r->params[param] = v;
     update_derived(r);
 }
 

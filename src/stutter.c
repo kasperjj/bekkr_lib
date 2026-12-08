@@ -77,7 +77,9 @@ void bk_stutter_reset(bk_stutter *s) {
 
 void bk_stutter_set_param(bk_stutter *s, int param, float value) {
     if (param < 0 || param >= BK_STUTTER_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
 }
 
 float bk_stutter_get_param(const bk_stutter *s, int param) {

@@ -103,7 +103,9 @@ void bk_granular_scrub_seed(bk_granular_scrub *s, uint32_t seed) {
 
 void bk_granular_scrub_set_param(bk_granular_scrub *s, int param, float value) {
     if (param < 0 || param >= BK_GRANULAR_SCRUB_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
     update_derived(s);
 }
 

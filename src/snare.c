@@ -58,10 +58,13 @@ static const bk_param_info k_params[BK_SNARE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LOG, 0.008f, 1.5f, 0.19077f, 0, NULL },
 };
 
-static void update_derived(bk_snare *s) {
-    s->amp_coef = bk_onepole_tau(s->params[BK_SNARE_DECAY], s->sample_rate);
-    s->filt_coef = bk_onepole_tau(0.150, s->sample_rate);
-    s->pitch_coef = bk_onepole_tau(0.030, s->sample_rate);
+static void update_derived(bk_snare *s, int param) {
+    if (param < 0 || param == BK_SNARE_DECAY)
+        s->amp_coef = bk_onepole_tau(s->params[BK_SNARE_DECAY], s->sample_rate);
+    if (param < 0) {
+        s->filt_coef = bk_onepole_tau(0.150, s->sample_rate);
+        s->pitch_coef = bk_onepole_tau(0.030, s->sample_rate);
+    }
 }
 
 bk_status bk_snare_init(bk_snare *s, float sample_rate) {
@@ -72,7 +75,7 @@ bk_status bk_snare_init(bk_snare *s, float sample_rate) {
     s->noise_gain = bk_drum_noise_gain(sample_rate);
     s->max_hz = bk_drum_max_hz(sample_rate);
     for (int i = 0; i < BK_SNARE_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
-    update_derived(s);
+    update_derived(s, -1);
     bk_snare_reset(s);
     return BK_OK;
 }
@@ -86,8 +89,10 @@ void bk_snare_reset(bk_snare *s) {
 
 void bk_snare_set_param(bk_snare *s, int param, float value) {
     if (param < 0 || param >= BK_SNARE_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(s);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
+    update_derived(s, param);
 }
 
 float bk_snare_get_param(const bk_snare *s, int param) {
@@ -148,6 +153,10 @@ void bk_snare_process(bk_snare *s, float *out, int frames) {
     for (int i = 0; i < frames; i++) out[i] = bk_snare_tick(s);
 }
 
+int bk_snare_active(const bk_snare *s) {
+    return s->amp >= BK_DRUM_SILENT;
+}
+
 /* ── Generic interface ────────────────────────────────────────────── */
 
 static bk_status g_init(void *u, float sr, void *mem, size_t size) {
@@ -166,6 +175,8 @@ static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_snare_trigger((bk_snare *)u, vel);
 }
+
+static int   g_active(const void *u) { return bk_snare_active((const bk_snare *)u); }
 
 const bk_unit_class bk_snare_class = {
     .id = "snare",
@@ -188,5 +199,6 @@ const bk_unit_class bk_snare_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .active = g_active,
     .seed = g_seed,
 };

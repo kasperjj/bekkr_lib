@@ -152,6 +152,20 @@ static void test_granular_freeze(void) {
     bk_granular_freeze_process(&f, zero, out, n);  /* grain tails finish */
     bk_granular_freeze_process(&f, in, out, n);
     CHECK(memcmp(in, out, n * sizeof(float)) == 0, "freeze: bypass after release");
+
+    /* active: while frozen, and after release until the last grain ends. */
+    CHECK(!bk_granular_freeze_active(&f), "freeze: idle when not frozen");
+    bk_granular_freeze_note_on(&f);
+    CHECK(bk_granular_freeze_active(&f), "freeze: active when frozen");
+    bk_granular_freeze_process(&f, zero, out, n);
+    bk_granular_freeze_note_off(&f);
+    CHECK(bk_granular_freeze_active(&f), "freeze: active while grains finish");
+    int idle_at = -1;
+    for (int i = 0; i < n && idle_at < 0; i++) {
+        bk_granular_freeze_tick(&f, 0.0f);
+        if (!bk_granular_freeze_active(&f)) idle_at = i;
+    }
+    CHECK(idle_at > 0, "freeze: idle once the grains end (%d)", idle_at);
     free(mem); free(in); free(out); free(zero);
 }
 

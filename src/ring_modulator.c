@@ -48,7 +48,9 @@ void bk_ring_modulator_reset(bk_ring_modulator *m) {
 
 void bk_ring_modulator_set_param(bk_ring_modulator *m, int param, float value) {
     if (param < 0 || param >= BK_RING_MODULATOR_NUM_PARAMS) return;
-    m->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == m->params[param]) return;
+    m->params[param] = v;
     update_derived(m);
 }
 

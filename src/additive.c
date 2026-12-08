@@ -39,24 +39,29 @@ static const bk_param_info k_params[BK_ADDITIVE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, -12.0f, 12.0f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_additive *a) {
-    int count = (int)a->params[BK_ADDITIVE_COUNT];
-    double exponent = (double)a->params[BK_ADDITIVE_TILT] / DB_PER_OCTAVE;
-    double evenness = a->params[BK_ADDITIVE_EVENNESS];
-    double sum = 0.0;
-    memset(a->amps, 0, sizeof(a->amps));
-    for (int k = 1; k <= count; k++) {
-        double amp = pow((double)k, exponent);
-        if (k % 2 == 0) amp *= evenness;
-        a->amps[k - 1] = (float)amp;
-        sum += amp;
+static void update_derived(bk_additive *a, int param) {
+    const int all = param < 0;
+    if (all || param == BK_ADDITIVE_COUNT || param == BK_ADDITIVE_TILT ||
+        param == BK_ADDITIVE_EVENNESS) {
+        int count = (int)a->params[BK_ADDITIVE_COUNT];
+        double exponent = (double)a->params[BK_ADDITIVE_TILT] / DB_PER_OCTAVE;
+        double evenness = a->params[BK_ADDITIVE_EVENNESS];
+        double sum = 0.0;
+        memset(a->amps, 0, sizeof(a->amps));
+        for (int k = 1; k <= count; k++) {
+            double amp = pow((double)k, exponent);
+            if (k % 2 == 0) amp *= evenness;
+            a->amps[k - 1] = (float)amp;
+            sum += amp;
+        }
+        if (sum > 1e-6) {
+            float inv = (float)(1.0 / sum);
+            for (int k = 0; k < count; k++) a->amps[k] *= inv;
+        }
+        a->count = count;
     }
-    if (sum > 1e-6) {
-        float inv = (float)(1.0 / sum);
-        for (int k = 0; k < count; k++) a->amps[k] *= inv;
-    }
-    a->count = count;
-    a->bend_mult = voice_semitones(a->params[BK_ADDITIVE_BEND]);
+    if (all || param == BK_ADDITIVE_BEND)
+        a->bend_mult = voice_semitones(a->params[BK_ADDITIVE_BEND]);
 }
 
 bk_status bk_additive_init(bk_additive *a, float sample_rate) {
@@ -64,7 +69,7 @@ bk_status bk_additive_init(bk_additive *a, float sample_rate) {
     memset(a, 0, sizeof(*a));
     a->sample_rate = sample_rate;
     for (int i = 0; i < BK_ADDITIVE_NUM_PARAMS; i++) a->params[i] = k_params[i].def;
-    update_derived(a);
+    update_derived(a, -1);
     bk_additive_reset(a);
     return BK_OK;
 }
@@ -75,8 +80,10 @@ void bk_additive_reset(bk_additive *a) {
 
 void bk_additive_set_param(bk_additive *a, int param, float value) {
     if (param < 0 || param >= BK_ADDITIVE_NUM_PARAMS) return;
-    a->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(a);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == a->params[param]) return;
+    a->params[param] = v;
+    update_derived(a, param);
 }
 
 float bk_additive_get_param(const bk_additive *a, int param) {

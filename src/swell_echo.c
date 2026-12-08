@@ -50,25 +50,31 @@ size_t bk_swell_echo_memory_size(float sample_rate) {
     return total;
 }
 
-static void update_derived(bk_swell_echo *s) {
+static void update_derived(bk_swell_echo *s, int param) {
+    const int all = param < 0;
     double sr = s->sample_rate;
-    int delay = (int)((double)s->params[BK_SWELL_ECHO_TIME] * sr);
-    if (delay < 1) delay = 1;
-    if (delay >= s->line.len) delay = s->line.len - 1;
-    s->delay = delay;
+    if (all || param == BK_SWELL_ECHO_TIME) {
+        int delay = (int)((double)s->params[BK_SWELL_ECHO_TIME] * sr);
+        if (delay < 1) delay = 1;
+        if (delay >= s->line.len) delay = s->line.len - 1;
+        s->delay = delay;
+    }
 
-    double char_n = s->params[BK_SWELL_ECHO_CHARACTER];
-    s->diff_g = 0.4 + char_n * 0.4;
-    /* Fuzz normalized to small-signal unity so it never inflates the
-     * loop gain. */
-    s->drive = 1.0 + char_n * 1.2;
-    s->bias = 0.05 * char_n;
-    s->s_tb = tanh(s->bias);
-    s->fuzz_norm = s->drive * (1.0 - s->s_tb * s->s_tb);
+    if (all || param == BK_SWELL_ECHO_CHARACTER) {
+        double char_n = s->params[BK_SWELL_ECHO_CHARACTER];
+        s->diff_g = 0.4 + char_n * 0.4;
+        /* Fuzz normalized to small-signal unity so it never inflates the
+         * loop gain. */
+        s->drive = 1.0 + char_n * 1.2;
+        s->bias = 0.05 * char_n;
+        s->s_tb = tanh(s->bias);
+        s->fuzz_norm = s->drive * (1.0 - s->s_tb * s->s_tb);
+    }
 
     s->fb = (double)s->params[BK_SWELL_ECHO_FEEDBACK] * 0.9;
-    s->atk = bk_onepole_rescale((1.0 - (double)s->params[BK_SWELL_ECHO_SWELL]) * 0.0008
-                                + 0.00002, sr);
+    if (all || param == BK_SWELL_ECHO_SWELL)
+        s->atk = bk_onepole_rescale((1.0 - (double)s->params[BK_SWELL_ECHO_SWELL]) * 0.0008
+                                    + 0.00002, sr);
 }
 
 bk_status bk_swell_echo_init(bk_swell_echo *s, float sample_rate, void *memory,
@@ -90,7 +96,7 @@ bk_status bk_swell_echo_init(bk_swell_echo *s, float sample_rate, void *memory,
     s->damp = bk_onepole_rescale(0.3, sample_rate);
 
     for (int i = 0; i < BK_SWELL_ECHO_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
-    update_derived(s);
+    update_derived(s, -1);
     bk_swell_echo_reset(s);
     return BK_OK;
 }
@@ -104,8 +110,10 @@ void bk_swell_echo_reset(bk_swell_echo *s) {
 
 void bk_swell_echo_set_param(bk_swell_echo *s, int param, float value) {
     if (param < 0 || param >= BK_SWELL_ECHO_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(s);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
+    update_derived(s, param);
 }
 
 float bk_swell_echo_get_param(const bk_swell_echo *s, int param) {

@@ -88,6 +88,8 @@ float bk_fm_voice_get_param(const bk_fm_voice *v, int param);
 void  bk_fm_voice_note_on(bk_fm_voice *v, float frequency, float velocity);
 float bk_fm_voice_tick(bk_fm_voice *v);
 void  bk_fm_voice_process(bk_fm_voice *v, float *out, int frames);
+/* Nonzero while the note is still sounding (amp envelope above -80 dB). */
+int   bk_fm_voice_active(const bk_fm_voice *v);
 
 extern const bk_unit_class bk_fm_voice_class;
 

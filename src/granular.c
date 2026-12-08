@@ -47,27 +47,33 @@ static const bk_param_info k_params[BK_GRANULAR_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.5f, 0, NULL },
 };
 
-static void update_derived(bk_granular *g) {
+static void update_derived(bk_granular *g, int param) {
+    const int all = param < 0;
     double sr = g->sample_rate;
-    g->base_ratio = pow(2.0, (double)g->params[BK_GRANULAR_PITCH] / 12.0);
+    if (all || param == BK_GRANULAR_PITCH)
+        g->base_ratio = pow(2.0, (double)g->params[BK_GRANULAR_PITCH] / 12.0);
 
-    int delay = (int)((double)g->params[BK_GRANULAR_TIME] * sr);
-    if (delay < 1) delay = 1;
-    if (delay >= g->buf_len) delay = g->buf_len - 1;
-    g->delay_samples = delay;
+    if (all || param == BK_GRANULAR_TIME) {
+        int delay = (int)((double)g->params[BK_GRANULAR_TIME] * sr);
+        if (delay < 1) delay = 1;
+        if (delay >= g->buf_len) delay = g->buf_len - 1;
+        g->delay_samples = delay;
+    }
 
-    /* Texture: density 1..30 Hz (exp), grain length 200..30 ms (exp). */
-    double tex = (double)g->params[BK_GRANULAR_TEXTURE];
-    double density_hz = 1.0 * pow(30.0, tex);
-    double grain_len_ms = 200.0 * pow(30.0 / 200.0, tex);
-    int len = (int)(grain_len_ms * 0.001 * sr);
-    if (len < 32) len = 32;
-    g->grain_len = len;
-    int spawn = (int)(sr / density_hz);
-    if (spawn < 1) spawn = 1;
-    g->spawn_interval = spawn;
-    /* Hann grains sum to about density · length / 2. */
-    g->overlap = density_hz * (double)len / sr;
+    if (all || param == BK_GRANULAR_TEXTURE) {
+        /* Texture: density 1..30 Hz (exp), grain length 200..30 ms (exp). */
+        double tex = (double)g->params[BK_GRANULAR_TEXTURE];
+        double density_hz = 1.0 * pow(30.0, tex);
+        double grain_len_ms = 200.0 * pow(30.0 / 200.0, tex);
+        int len = (int)(grain_len_ms * 0.001 * sr);
+        if (len < 32) len = 32;
+        g->grain_len = len;
+        int spawn = (int)(sr / density_hz);
+        if (spawn < 1) spawn = 1;
+        g->spawn_interval = spawn;
+        /* Hann grains sum to about density · length / 2. */
+        g->overlap = density_hz * (double)len / sr;
+    }
 }
 
 size_t bk_granular_memory_size(float sample_rate) {
@@ -83,7 +89,7 @@ bk_status bk_granular_init(bk_granular *g, float sample_rate, void *memory, size
     g->buf = (float *)memory;
     g->buf_len = bk_scale_len(BUF_LEN_REF, sample_rate);
     for (int i = 0; i < BK_GRANULAR_NUM_PARAMS; i++) g->params[i] = k_params[i].def;
-    update_derived(g);
+    update_derived(g, -1);
     bk_granular_reset(g);
     return BK_OK;
 }
@@ -103,8 +109,10 @@ void bk_granular_seed(bk_granular *g, uint32_t seed) {
 
 void bk_granular_set_param(bk_granular *g, int param, float value) {
     if (param < 0 || param >= BK_GRANULAR_NUM_PARAMS) return;
-    g->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(g);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == g->params[param]) return;
+    g->params[param] = v;
+    update_derived(g, param);
 }
 
 float bk_granular_get_param(const bk_granular *g, int param) {

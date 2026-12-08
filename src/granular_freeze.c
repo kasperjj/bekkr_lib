@@ -38,9 +38,12 @@ static const bk_param_info k_params[BK_GRANULAR_FREEZE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.8f, 0, NULL },
 };
 
-static void update_derived(bk_granular_freeze *f) {
+static void update_derived(bk_granular_freeze *f, int param) {
+    const int all = param < 0;
     double sr = f->sample_rate;
-    f->base_ratio = pow(2.0, (double)f->params[BK_GRANULAR_FREEZE_PITCH] / 12.0);
+    if (all || param == BK_GRANULAR_FREEZE_PITCH)
+        f->base_ratio = pow(2.0, (double)f->params[BK_GRANULAR_FREEZE_PITCH] / 12.0);
+    if (param == BK_GRANULAR_FREEZE_PITCH) return;
 
     double amt = (double)f->params[BK_GRANULAR_FREEZE_AMOUNT];
     int size = (int)((30.0 + 220.0 * amt) * 0.001 * sr);
@@ -78,7 +81,7 @@ bk_status bk_granular_freeze_init(bk_granular_freeze *f, float sample_rate, void
     f->buf = (float *)memory;
     f->buf_len = bk_scale_len(BUF_LEN_REF, sample_rate);
     for (int i = 0; i < BK_GRANULAR_FREEZE_NUM_PARAMS; i++) f->params[i] = k_params[i].def;
-    update_derived(f);
+    update_derived(f, -1);
     bk_granular_freeze_reset(f);
     return BK_OK;
 }
@@ -101,8 +104,10 @@ void bk_granular_freeze_seed(bk_granular_freeze *f, uint32_t seed) {
 
 void bk_granular_freeze_set_param(bk_granular_freeze *f, int param, float value) {
     if (param < 0 || param >= BK_GRANULAR_FREEZE_NUM_PARAMS) return;
-    f->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(f);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == f->params[param]) return;
+    f->params[param] = v;
+    update_derived(f, param);
 }
 
 float bk_granular_freeze_get_param(const bk_granular_freeze *f, int param) {
@@ -181,6 +186,16 @@ void bk_granular_freeze_process(bk_granular_freeze *f, const float *in, float *o
     for (int i = 0; i < frames; i++) out[i] = bk_granular_freeze_tick(f, in[i]);
 }
 
+static int grains_active(const bk_granular_freeze *f) {
+    for (int g = 0; g < BK_GRANULAR_NUM_GRAINS; g++)
+        if (f->grains[g].active) return 1;
+    return 0;
+}
+
+int bk_granular_freeze_active(const bk_granular_freeze *f) {
+    return f->frozen || grains_active(f);
+}
+
 /* ── Generic interface ────────────────────────────────────────────── */
 
 static bk_status g_init(void *u, float sr, void *mem, size_t size) {
@@ -203,7 +218,9 @@ static void  g_note_on(void *u, float hz, float vel) {
     (void)hz; (void)vel;
     bk_granular_freeze_note_on((bk_granular_freeze *)u);
 }
-static void  g_note_off(void *u) { bk_granular_freeze_note_off((bk_granular_freeze *)u); }
+static void  g_note_off(void *u, float hz) { (void)hz; bk_granular_freeze_note_off((bk_granular_freeze *)u); }
+
+static int   g_active(const void *u) { return bk_granular_freeze_active((const bk_granular_freeze *)u); }
 
 const bk_unit_class bk_granular_freeze_class = {
     .id = "granular_freeze",
@@ -226,4 +243,5 @@ const bk_unit_class bk_granular_freeze_class = {
     .seed = g_seed,
     .note_on = g_note_on,
     .note_off = g_note_off,
+    .active = g_active,
 };

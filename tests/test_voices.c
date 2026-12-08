@@ -421,7 +421,7 @@ static void check_held_note(const bk_unit_class *cls, float sr, float hz, float 
     float *out[1] = { g_long };
     cls->note_on(u, hz, vel);
     cls->process(u, NULL, out, held);
-    cls->note_off(u);
+    cls->note_off(u, hz);
     out[0] = g_long + held;
     cls->process(u, NULL, out, rel);
 
@@ -629,6 +629,34 @@ static void test_blown_pipe(void) {
     free(mem);
 }
 
+/* active: idle before any note, busy from note_on and while held, idle
+ * within `max_tail` s of the release (or of the note, for voices without
+ * note_off), and quiet from then on. */
+static void check_voice_active(const bk_unit_class *cls, float held_s, float max_tail) {
+    void *u = bk_unit_new(cls, SR);
+    float *out[1] = { g_buf };
+    CHECK(cls->active && !cls->active(u), "%s: idle before any note", cls->id);
+    cls->note_on(u, 220.0f, 0.8f);
+    CHECK(cls->active(u), "%s: active right after note_on", cls->id);
+    int held = (int)(held_s * SR);
+    for (int done = 0; done < held; done += LEN / 10) {
+        cls->process(u, NULL, out, LEN / 10);
+        CHECK(cls->active(u), "%s: active while the note sounds (%.1f s)", cls->id,
+              (double)done / SR);
+    }
+    CHECK(peak(g_buf, LEN / 10) > 0.01, "%s: sounding while held", cls->id);
+    if (cls->note_off) cls->note_off(u, 220.0f);
+    int blocks = (int)(max_tail * 100.0f), idle_at = -1;
+    for (int b = 0; b < blocks && idle_at < 0; b++) {
+        cls->process(u, NULL, out, LEN / 100);
+        if (!cls->active(u)) idle_at = b;
+    }
+    CHECK(idle_at >= 0, "%s: idle within %g s of the release", cls->id, max_tail);
+    cls->process(u, NULL, out, LEN);
+    CHECK(peak(g_buf, LEN) < 1e-4, "%s: quiet once idle (peak %g)", cls->id, peak(g_buf, LEN));
+    bk_unit_free(u);
+}
+
 void test_voices(void) {
     const bk_unit_class *classes[] = {
         &bk_saw_stack_class, &bk_sub_osc_class, &bk_pulse_osc_class,
@@ -650,4 +678,12 @@ void test_voices(void) {
     test_plucked_string();
     test_bowed_string();
     test_blown_pipe();
+    check_voice_active(&bk_sub_osc_class, 1.0f, 1.0f);
+    check_voice_active(&bk_fm_voice_class, 0.1f, 10.0f);
+    check_voice_active(&bk_plucked_string_class, 0.1f, 10.0f);
+    check_voice_active(&bk_bowed_string_class, 1.0f, 5.0f);
+    check_voice_active(&bk_blown_pipe_class, 1.0f, 5.0f);
+    /* Free-running oscillators never go idle: no active hook. */
+    CHECK(!bk_saw_stack_class.active && !bk_pulse_osc_class.active &&
+          !bk_additive_class.active, "continuous oscillators leave active unset");
 }

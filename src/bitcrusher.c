@@ -38,15 +38,21 @@ static const bk_param_info k_params[BK_BITCRUSHER_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 1.0f, 0, NULL },
 };
 
-static void update_derived(bk_bitcrusher *c) {
-    c->drive = pow(10.0, (double)c->params[BK_BITCRUSHER_DRIVE] / 20.0);
-    int bits = (int)c->params[BK_BITCRUSHER_BITS];
-    c->half_levels = (double)(1 << (bits - 1));
-    double period = c->sample_rate / (double)c->params[BK_BITCRUSHER_RATE];
-    double whole = floor(period + 0.5);
-    if (fabs(period - whole) < 1e-4) period = whole;
-    if (period < 1.0) period = 1.0;
-    c->hold_period = period;
+static void update_derived(bk_bitcrusher *c, int param) {
+    const int all = param < 0;
+    if (all || param == BK_BITCRUSHER_DRIVE)
+        c->drive = pow(10.0, (double)c->params[BK_BITCRUSHER_DRIVE] / 20.0);
+    if (all || param == BK_BITCRUSHER_BITS) {
+        int bits = (int)c->params[BK_BITCRUSHER_BITS];
+        c->half_levels = (double)(1 << (bits - 1));
+    }
+    if (all || param == BK_BITCRUSHER_RATE) {
+        double period = c->sample_rate / (double)c->params[BK_BITCRUSHER_RATE];
+        double whole = floor(period + 0.5);
+        if (fabs(period - whole) < 1e-4) period = whole;
+        if (period < 1.0) period = 1.0;
+        c->hold_period = period;
+    }
 }
 
 bk_status bk_bitcrusher_init(bk_bitcrusher *c, float sample_rate) {
@@ -54,7 +60,7 @@ bk_status bk_bitcrusher_init(bk_bitcrusher *c, float sample_rate) {
     memset(c, 0, sizeof(*c));
     c->sample_rate = sample_rate;
     for (int i = 0; i < BK_BITCRUSHER_NUM_PARAMS; i++) c->params[i] = k_params[i].def;
-    update_derived(c);
+    update_derived(c, -1);
     return BK_OK;
 }
 
@@ -65,8 +71,10 @@ void bk_bitcrusher_reset(bk_bitcrusher *c) {
 
 void bk_bitcrusher_set_param(bk_bitcrusher *c, int param, float value) {
     if (param < 0 || param >= BK_BITCRUSHER_NUM_PARAMS) return;
-    c->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(c);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == c->params[param]) return;
+    c->params[param] = v;
+    update_derived(c, param);
 }
 
 float bk_bitcrusher_get_param(const bk_bitcrusher *c, int param) {

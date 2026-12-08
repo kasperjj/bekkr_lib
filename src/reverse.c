@@ -37,13 +37,17 @@ static const bk_param_info k_params[BK_REVERSE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.5f, 0, NULL },
 };
 
-static void update_derived(bk_reverse *r) {
+static void update_derived(bk_reverse *r, int param) {
+    const int all = param < 0;
     double sr = r->sample_rate;
-    int chunk = (int)((double)r->params[BK_REVERSE_TIME] * sr);
-    if (chunk < 256) chunk = 256;
-    if (chunk > r->buf_len) chunk = r->buf_len;
-    r->chunk_target = chunk;
-    r->lp_coef = bk_onepole_rescale(1.0 - (double)r->params[BK_REVERSE_TONE] * 0.95, sr);
+    if (all || param == BK_REVERSE_TIME) {
+        int chunk = (int)((double)r->params[BK_REVERSE_TIME] * sr);
+        if (chunk < 256) chunk = 256;
+        if (chunk > r->buf_len) chunk = r->buf_len;
+        r->chunk_target = chunk;
+    }
+    if (all || param == BK_REVERSE_TONE)
+        r->lp_coef = bk_onepole_rescale(1.0 - (double)r->params[BK_REVERSE_TONE] * 0.95, sr);
 }
 
 size_t bk_reverse_memory_size(float sample_rate) {
@@ -60,7 +64,7 @@ bk_status bk_reverse_init(bk_reverse *r, float sample_rate, void *memory, size_t
     r->buf_len = bk_scale_len(BUF_LEN_REF, sample_rate);
     r->fade_len = bk_scale_len(FADE_REF, sample_rate);
     for (int i = 0; i < BK_REVERSE_NUM_PARAMS; i++) r->params[i] = k_params[i].def;
-    update_derived(r);
+    update_derived(r, -1);
     bk_reverse_reset(r);
     return BK_OK;
 }
@@ -77,8 +81,10 @@ void bk_reverse_reset(bk_reverse *r) {
 
 void bk_reverse_set_param(bk_reverse *r, int param, float value) {
     if (param < 0 || param >= BK_REVERSE_NUM_PARAMS) return;
-    r->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(r);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == r->params[param]) return;
+    r->params[param] = v;
+    update_derived(r, param);
 }
 
 float bk_reverse_get_param(const bk_reverse *r, int param) {

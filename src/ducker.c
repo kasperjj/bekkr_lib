@@ -57,7 +57,9 @@ void bk_ducker_reset(bk_ducker *d) { d->beat = 0.0; }
 
 void bk_ducker_set_param(bk_ducker *d, int param, float value) {
     if (param < 0 || param >= BK_DUCKER_NUM_PARAMS) return;
-    d->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == d->params[param]) return;
+    d->params[param] = v;
     update_derived(d);
 }
 

@@ -95,6 +95,9 @@ void  bk_granular_freeze_note_off(bk_granular_freeze *f);
 int   bk_granular_freeze_is_frozen(const bk_granular_freeze *f);
 float bk_granular_freeze_tick(bk_granular_freeze *f, float in);
 void  bk_granular_freeze_process(bk_granular_freeze *f, const float *in, float *out, int frames);
+/* Nonzero while frozen or while released grains are still finishing.
+ * When idle the unit passes its input straight through. */
+int   bk_granular_freeze_active(const bk_granular_freeze *f);
 
 extern const bk_unit_class bk_granular_freeze_class;
 

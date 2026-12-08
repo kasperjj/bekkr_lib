@@ -59,7 +59,9 @@ void bk_dj_filter_reset(bk_dj_filter *f) {
 
 void bk_dj_filter_set_param(bk_dj_filter *f, int param, float value) {
     if (param < 0 || param >= BK_DJ_FILTER_NUM_PARAMS) return;
-    f->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == f->params[param]) return;
+    f->params[param] = v;
     update_derived(f);
 }
 

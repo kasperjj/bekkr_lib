@@ -41,15 +41,19 @@ static const bk_param_info k_params[BK_SAW_STACK_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, -12.0f, 12.0f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_saw_stack *s) {
-    s->glide_coef = voice_glide_coef(s->params[BK_SAW_STACK_GLIDE], s->sample_rate);
+static void update_derived(bk_saw_stack *s, int param) {
+    const int all = param < 0;
+    if (all || param == BK_SAW_STACK_GLIDE)
+        s->glide_coef = voice_glide_coef(s->params[BK_SAW_STACK_GLIDE], s->sample_rate);
     double step = (double)s->params[BK_SAW_STACK_DETUNE] / 3.0;
     double mix = s->params[BK_SAW_STACK_MIX];
     for (int v = 0; v < BK_SAW_STACK_VOICES; v++) {
-        s->voice_mult[v] = pow(2.0, (double)k_offsets[v] * step / 1200.0);
+        if (all || param == BK_SAW_STACK_DETUNE)
+            s->voice_mult[v] = pow(2.0, (double)k_offsets[v] * step / 1200.0);
         s->voice_level[v] = (k_offsets[v] == 0) ? 1.0 : k_levels[v] * mix;
     }
-    s->bend_mult = voice_semitones(s->params[BK_SAW_STACK_BEND]);
+    if (all || param == BK_SAW_STACK_BEND)
+        s->bend_mult = voice_semitones(s->params[BK_SAW_STACK_BEND]);
 }
 
 bk_status bk_saw_stack_init(bk_saw_stack *s, float sample_rate) {
@@ -57,7 +61,7 @@ bk_status bk_saw_stack_init(bk_saw_stack *s, float sample_rate) {
     memset(s, 0, sizeof(*s));
     s->sample_rate = sample_rate;
     for (int i = 0; i < BK_SAW_STACK_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
-    update_derived(s);
+    update_derived(s, -1);
     bk_saw_stack_reset(s);
     return BK_OK;
 }
@@ -69,8 +73,10 @@ void bk_saw_stack_reset(bk_saw_stack *s) {
 
 void bk_saw_stack_set_param(bk_saw_stack *s, int param, float value) {
     if (param < 0 || param >= BK_SAW_STACK_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(s);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
+    update_derived(s, param);
 }
 
 float bk_saw_stack_get_param(const bk_saw_stack *s, int param) {

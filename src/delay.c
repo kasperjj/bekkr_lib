@@ -29,18 +29,23 @@ static const bk_param_info k_params[BK_DELAY_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.4f, 0, NULL },
 };
 
-static void update_derived(bk_delay *d) {
-    double len = (double)d->params[BK_DELAY_TIME] * d->sample_rate;
-    double max_len = (double)(d->buf_len - GUARD);
-    if (len > max_len) len = max_len;
-    if (len < 1.0) len = 1.0;
-    d->target_len = len;
+static void update_derived(bk_delay *d, int param) {
+    const int all = param < 0;
+    if (all || param == BK_DELAY_TIME) {
+        double len = (double)d->params[BK_DELAY_TIME] * d->sample_rate;
+        double max_len = (double)(d->buf_len - GUARD);
+        if (len > max_len) len = max_len;
+        if (len < 1.0) len = 1.0;
+        d->target_len = len;
+    }
     /* Capped below 1 so the loop can't run away. */
     d->feedback = (double)d->params[BK_DELAY_FEEDBACK] * 0.95;
-    double nyq_guard = 0.49 * d->sample_rate;
-    double tone = d->params[BK_DELAY_TONE];
-    if (tone > nyq_guard) tone = nyq_guard;
-    d->tone_coef = bk_onepole_hz(tone, d->sample_rate);
+    if (all || param == BK_DELAY_TONE) {
+        double nyq_guard = 0.49 * d->sample_rate;
+        double tone = d->params[BK_DELAY_TONE];
+        if (tone > nyq_guard) tone = nyq_guard;
+        d->tone_coef = bk_onepole_hz(tone, d->sample_rate);
+    }
 }
 
 size_t bk_delay_memory_size(float sample_rate, float max_time) {
@@ -59,7 +64,7 @@ bk_status bk_delay_init(bk_delay *d, float sample_rate, void *memory, size_t mem
     d->buf_len = (int)len;
     d->time_coef = bk_onepole_tau(0.05, sample_rate);
     for (int i = 0; i < BK_DELAY_NUM_PARAMS; i++) d->params[i] = k_params[i].def;
-    update_derived(d);
+    update_derived(d, -1);
     bk_delay_reset(d);
     return BK_OK;
 }
@@ -73,8 +78,10 @@ void bk_delay_reset(bk_delay *d) {
 
 void bk_delay_set_param(bk_delay *d, int param, float value) {
     if (param < 0 || param >= BK_DELAY_NUM_PARAMS) return;
-    d->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(d);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == d->params[param]) return;
+    d->params[param] = v;
+    update_derived(d, param);
 }
 
 float bk_delay_get_param(const bk_delay *d, int param) {

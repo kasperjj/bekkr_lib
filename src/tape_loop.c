@@ -74,7 +74,9 @@ void bk_tape_loop_reset(bk_tape_loop *t) {
 
 void bk_tape_loop_set_param(bk_tape_loop *t, int param, float value) {
     if (param < 0 || param >= BK_TAPE_LOOP_NUM_PARAMS) return;
-    t->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == t->params[param]) return;
+    t->params[param] = v;
 }
 
 float bk_tape_loop_get_param(const bk_tape_loop *t, int param) {

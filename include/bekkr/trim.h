@@ -35,6 +35,7 @@ typedef struct bk_trim {
     float  params[BK_TRIM_NUM_PARAMS];
     double sample_rate;
     /* derived */
+    double gain;             /* linear gain from the gain param */
     double gain_l, gain_r;
 } bk_trim;
 

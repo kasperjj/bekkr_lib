@@ -49,7 +49,9 @@ void bk_wavefolder_reset(bk_wavefolder *w) {
 
 void bk_wavefolder_set_param(bk_wavefolder *w, int param, float value) {
     if (param < 0 || param >= BK_WAVEFOLDER_NUM_PARAMS) return;
-    w->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == w->params[param]) return;
+    w->params[param] = v;
     update_derived(w);
 }
 

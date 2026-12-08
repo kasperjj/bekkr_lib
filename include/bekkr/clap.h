@@ -86,6 +86,8 @@ void  bk_clap_seed(bk_clap *c, uint32_t seed);
 void  bk_clap_trigger(bk_clap *c, float velocity);
 float bk_clap_tick(bk_clap *c);
 void  bk_clap_process(bk_clap *c, float *out, int frames);
+/* Nonzero while bursts are pending or either envelope is above -80 dB. */
+int   bk_clap_active(const bk_clap *c);
 
 extern const bk_unit_class bk_clap_class;
 

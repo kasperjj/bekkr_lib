@@ -54,12 +54,16 @@ static double warp_allpass(double g, double sample_rate) {
     return (1.0 - t) / (1.0 + t);
 }
 
-static void update_derived(bk_spring *s) {
+static void update_derived(bk_spring *s, int param) {
+    const int all = param < 0;
     double sr = s->sample_rate;
     s->decay = (double)s->params[BK_SPRING_DECAY] * 0.85;
-    s->chirp = warp_allpass((double)s->params[BK_SPRING_CHIRP] * 0.70, sr);
-    double cutoff = 8000.0 * pow(800.0 / 8000.0, (double)s->params[BK_SPRING_DAMPING]);
-    s->damp_alpha = exp(-BK_TWO_PI * cutoff / sr);
+    if (all || param == BK_SPRING_CHIRP)
+        s->chirp = warp_allpass((double)s->params[BK_SPRING_CHIRP] * 0.70, sr);
+    if (all || param == BK_SPRING_DAMPING) {
+        double cutoff = 8000.0 * pow(800.0 / 8000.0, (double)s->params[BK_SPRING_DAMPING]);
+        s->damp_alpha = exp(-BK_TWO_PI * cutoff / sr);
+    }
 }
 
 bk_status bk_spring_init(bk_spring *s, float sample_rate, void *memory, size_t memory_size) {
@@ -77,7 +81,7 @@ bk_status bk_spring_init(bk_spring *s, float sample_rate, void *memory, size_t m
     s->hp_alpha = exp(-BK_TWO_PI * HP_HZ / (double)sample_rate);
 
     for (int i = 0; i < BK_SPRING_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
-    update_derived(s);
+    update_derived(s, -1);
     bk_spring_reset(s);
     return BK_OK;
 }
@@ -93,8 +97,10 @@ void bk_spring_reset(bk_spring *s) {
 
 void bk_spring_set_param(bk_spring *s, int param, float value) {
     if (param < 0 || param >= BK_SPRING_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(s);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
+    update_derived(s, param);
 }
 
 float bk_spring_get_param(const bk_spring *s, int param) {

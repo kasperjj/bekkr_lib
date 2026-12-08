@@ -36,13 +36,17 @@ static const bk_param_info k_params[BK_GLUE_COMPRESSOR_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 1.0f, 0, NULL },
 };
 
-static void update_derived(bk_glue_compressor *g) {
-    bk_dyn_speed_coeffs(g->params[BK_GLUE_COMPRESSOR_SPEED], g->sample_rate,
-                        &g->atk_coef, &g->rel_coef);
-    double thr_db = g->params[BK_GLUE_COMPRESSOR_THRESHOLD];
-    double ratio = g->params[BK_GLUE_COMPRESSOR_RATIO];
-    /* Static makeup: 40% of the reduction a full-scale signal would see. */
-    g->makeup = pow(10.0, 0.4 * (-thr_db) * (1.0 - 1.0 / ratio) / 20.0);
+static void update_derived(bk_glue_compressor *g, int param) {
+    const int all = param < 0;
+    if (all || param == BK_GLUE_COMPRESSOR_SPEED)
+        bk_dyn_speed_coeffs(g->params[BK_GLUE_COMPRESSOR_SPEED], g->sample_rate,
+                            &g->atk_coef, &g->rel_coef);
+    if (all || param == BK_GLUE_COMPRESSOR_THRESHOLD || param == BK_GLUE_COMPRESSOR_RATIO) {
+        double thr_db = g->params[BK_GLUE_COMPRESSOR_THRESHOLD];
+        double ratio = g->params[BK_GLUE_COMPRESSOR_RATIO];
+        /* Static makeup: 40% of the reduction a full-scale signal would see. */
+        g->makeup = pow(10.0, 0.4 * (-thr_db) * (1.0 - 1.0 / ratio) / 20.0);
+    }
 }
 
 bk_status bk_glue_compressor_init(bk_glue_compressor *g, float sample_rate) {
@@ -51,7 +55,7 @@ bk_status bk_glue_compressor_init(bk_glue_compressor *g, float sample_rate) {
     g->sample_rate = sample_rate;
     g->sc_alpha = exp(-BK_TWO_PI * SC_HP_HZ / sample_rate);
     for (int i = 0; i < BK_GLUE_COMPRESSOR_NUM_PARAMS; i++) g->params[i] = k_params[i].def;
-    update_derived(g);
+    update_derived(g, -1);
     return BK_OK;
 }
 
@@ -63,8 +67,10 @@ void bk_glue_compressor_reset(bk_glue_compressor *g) {
 
 void bk_glue_compressor_set_param(bk_glue_compressor *g, int param, float value) {
     if (param < 0 || param >= BK_GLUE_COMPRESSOR_NUM_PARAMS) return;
-    g->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(g);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == g->params[param]) return;
+    g->params[param] = v;
+    update_derived(g, param);
 }
 
 float bk_glue_compressor_get_param(const bk_glue_compressor *g, int param) {

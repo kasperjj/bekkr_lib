@@ -50,7 +50,8 @@ static void update_derived(bk_phaser *p) {
     p->num_stages = k_stage_counts[(int)p->params[BK_PHASER_STAGES]];
     double sweep = p->params[BK_PHASER_SWEEP];
     double lim = 0.49 * p->sample_rate;
-    for (int s = 0; s < BK_PHASER_MAX_STAGES; s++) {
+    /* Only the stages in use; a stage-count change recomputes them. */
+    for (int s = 0; s < p->num_stages; s++) {
         double hz = k_stage_min[s] * pow(k_stage_max[s] / k_stage_min[s], sweep);
         if (hz > lim) hz = lim;
         double w = tan(BK_PI * hz / p->sample_rate);
@@ -74,7 +75,9 @@ void bk_phaser_reset(bk_phaser *p) {
 
 void bk_phaser_set_param(bk_phaser *p, int param, float value) {
     if (param < 0 || param >= BK_PHASER_NUM_PARAMS) return;
-    p->params[param] = bk_param_sanitize(&k_params[param], value);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == p->params[param]) return;
+    p->params[param] = v;
     if (param == BK_PHASER_STAGES || param == BK_PHASER_SWEEP) update_derived(p);
 }
 

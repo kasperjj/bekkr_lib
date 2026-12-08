@@ -38,9 +38,12 @@ static const bk_param_info k_params[BK_GRANULAR_BLUR_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.6f, 0, NULL },
 };
 
-static void update_derived(bk_granular_blur *b) {
+static void update_derived(bk_granular_blur *b, int param) {
+    const int all = param < 0;
     double sr = b->sample_rate;
-    b->base_ratio = pow(2.0, (double)b->params[BK_GRANULAR_BLUR_PITCH] / 12.0);
+    if (all || param == BK_GRANULAR_BLUR_PITCH)
+        b->base_ratio = pow(2.0, (double)b->params[BK_GRANULAR_BLUR_PITCH] / 12.0);
+    if (param == BK_GRANULAR_BLUR_PITCH) return;
 
     /* amount → grain size (30..250 ms) and density (2..8 concurrent). */
     double amt = (double)b->params[BK_GRANULAR_BLUR_AMOUNT];
@@ -76,7 +79,7 @@ bk_status bk_granular_blur_init(bk_granular_blur *b, float sample_rate, void *me
     b->buf = (float *)memory;
     b->buf_len = bk_scale_len(BUF_LEN_REF, sample_rate);
     for (int i = 0; i < BK_GRANULAR_BLUR_NUM_PARAMS; i++) b->params[i] = k_params[i].def;
-    update_derived(b);
+    update_derived(b, -1);
     bk_granular_blur_reset(b);
     return BK_OK;
 }
@@ -96,8 +99,10 @@ void bk_granular_blur_seed(bk_granular_blur *b, uint32_t seed) {
 
 void bk_granular_blur_set_param(bk_granular_blur *b, int param, float value) {
     if (param < 0 || param >= BK_GRANULAR_BLUR_NUM_PARAMS) return;
-    b->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(b);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == b->params[param]) return;
+    b->params[param] = v;
+    update_derived(b, param);
 }
 
 float bk_granular_blur_get_param(const bk_granular_blur *b, int param) {

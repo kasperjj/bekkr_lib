@@ -39,12 +39,15 @@ static const bk_param_info k_params[BK_LOWPASS_GATE_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_lowpass_gate *g) {
+static void update_derived(bk_lowpass_gate *g, int param) {
+    const int all = param < 0;
     double sr = g->sample_rate;
-    double p = ((double)g->params[BK_LOWPASS_GATE_DECAY] - 0.005) / 0.003;
-    g->fast_decay = bk_onepole_tau(0.005 + p * 0.003, sr);
-    g->slow_decay = bk_onepole_tau(0.05 + p * 0.05, sr);
-    g->attack = bk_onepole_tau(0.0003, sr);
+    if (all || param == BK_LOWPASS_GATE_DECAY) {
+        double p = ((double)g->params[BK_LOWPASS_GATE_DECAY] - 0.005) / 0.003;
+        g->fast_decay = bk_onepole_tau(0.005 + p * 0.003, sr);
+        g->slow_decay = bk_onepole_tau(0.05 + p * 0.05, sr);
+    }
+    if (all) g->attack = bk_onepole_tau(0.0003, sr);
     g->q = 0.5 + (double)g->params[BK_LOWPASS_GATE_RESONANCE] * 4.5;
 }
 
@@ -53,7 +56,7 @@ bk_status bk_lowpass_gate_init(bk_lowpass_gate *g, float sample_rate) {
     memset(g, 0, sizeof(*g));
     g->sample_rate = sample_rate;
     for (int i = 0; i < BK_LOWPASS_GATE_NUM_PARAMS; i++) g->params[i] = k_params[i].def;
-    update_derived(g);
+    update_derived(g, -1);
     return BK_OK;
 }
 
@@ -64,8 +67,10 @@ void bk_lowpass_gate_reset(bk_lowpass_gate *g) {
 
 void bk_lowpass_gate_set_param(bk_lowpass_gate *g, int param, float value) {
     if (param < 0 || param >= BK_LOWPASS_GATE_NUM_PARAMS) return;
-    g->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(g);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == g->params[param]) return;
+    g->params[param] = v;
+    update_derived(g, param);
 }
 
 float bk_lowpass_gate_get_param(const bk_lowpass_gate *g, int param) {
@@ -129,6 +134,13 @@ void bk_lowpass_gate_process(bk_lowpass_gate *g, const float *in, float *out, in
     for (int i = 0; i < frames; i++) out[i] = bk_lowpass_gate_tick(g, in[i]);
 }
 
+int bk_lowpass_gate_active(const bk_lowpass_gate *g) {
+    /* The envelope's share of the gate level (a pending strike charges
+     * the cell). Gain goes as level², so 0.01 is -80 dB. */
+    double cell = g->strike > g->cell ? g->strike : g->cell;
+    return cell * 0.7 + g->tail * 0.3 >= 0.01;
+}
+
 /* ── Generic interface ────────────────────────────────────────────── */
 
 static bk_status g_init(void *u, float sr, void *mem, size_t size) {
@@ -147,6 +159,8 @@ static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_lowpass_gate_trigger((bk_lowpass_gate *)u, vel);
 }
+
+static int   g_active(const void *u) { return bk_lowpass_gate_active((const bk_lowpass_gate *)u); }
 
 const bk_unit_class bk_lowpass_gate_class = {
     .id = "lowpass_gate",
@@ -168,4 +182,5 @@ const bk_unit_class bk_lowpass_gate_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .active = g_active,
 };

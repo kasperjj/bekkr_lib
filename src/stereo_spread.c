@@ -33,16 +33,21 @@ static const bk_param_info k_params[BK_STEREO_SPREAD_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 500.0f, 200.0f, 0, NULL },
 };
 
-static void update_derived(bk_stereo_spread *s) {
+static void update_derived(bk_stereo_spread *s, int param) {
+    const int all = param < 0;
     double sr = s->sample_rate;
     s->gain = (double)s->params[BK_STEREO_SPREAD_AMOUNT] * 0.9;
-    double scale = 0.1 + 0.9 * (double)s->params[BK_STEREO_SPREAD_SIZE];
-    for (int i = 0; i < BK_STEREO_SPREAD_STAGES; i++) {
-        s->len[0][i] = k_len_a[i] * sr * scale;
-        s->len[1][i] = k_len_b[i] * sr * scale;
+    if (all || param == BK_STEREO_SPREAD_SIZE) {
+        double scale = 0.1 + 0.9 * (double)s->params[BK_STEREO_SPREAD_SIZE];
+        for (int i = 0; i < BK_STEREO_SPREAD_STAGES; i++) {
+            s->len[0][i] = k_len_a[i] * sr * scale;
+            s->len[1][i] = k_len_b[i] * sr * scale;
+        }
     }
-    double cutoff = (double)s->params[BK_STEREO_SPREAD_BASS] + 0.5;
-    s->bass_coef = bk_onepole_hz(cutoff, sr);
+    if (all || param == BK_STEREO_SPREAD_BASS) {
+        double cutoff = (double)s->params[BK_STEREO_SPREAD_BASS] + 0.5;
+        s->bass_coef = bk_onepole_hz(cutoff, sr);
+    }
 }
 
 size_t bk_stereo_spread_memory_size(float sample_rate) {
@@ -64,7 +69,7 @@ bk_status bk_stereo_spread_init(bk_stereo_spread *s, float sample_rate, void *me
             dsp_line_init(&s->lines[c][i],
                           (float *)bk_arena_take(&arena, (size_t)len * sizeof(float)), len);
     for (int i = 0; i < BK_STEREO_SPREAD_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
-    update_derived(s);
+    update_derived(s, -1);
     bk_stereo_spread_reset(s);
     return BK_OK;
 }
@@ -77,8 +82,10 @@ void bk_stereo_spread_reset(bk_stereo_spread *s) {
 
 void bk_stereo_spread_set_param(bk_stereo_spread *s, int param, float value) {
     if (param < 0 || param >= BK_STEREO_SPREAD_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(s);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
+    update_derived(s, param);
 }
 
 float bk_stereo_spread_get_param(const bk_stereo_spread *s, int param) {

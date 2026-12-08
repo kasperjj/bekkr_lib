@@ -90,13 +90,16 @@ size_t bk_plate_memory_size(float sample_rate) {
     return total;
 }
 
-static void update_derived(bk_plate *p) {
+static void update_derived(bk_plate *p, int param) {
+    const int all = param < 0;
     double sr = p->sample_rate;
     p->decay = (double)p->params[BK_PLATE_DECAY] * 0.85;
     /* The damping/bandwidth mappings are one-pole coefficients voiced at
      * 44.1 kHz; rescale so their cutoffs hold at other rates. */
-    p->damp_coef = bk_onepole_rescale(1.0 - (double)p->params[BK_PLATE_DAMPING] * 0.6, sr);
-    p->bw_coef = bk_onepole_rescale(0.5 + (double)p->params[BK_PLATE_BANDWIDTH] * 0.45, sr);
+    if (all || param == BK_PLATE_DAMPING)
+        p->damp_coef = bk_onepole_rescale(1.0 - (double)p->params[BK_PLATE_DAMPING] * 0.6, sr);
+    if (all || param == BK_PLATE_BANDWIDTH)
+        p->bw_coef = bk_onepole_rescale(0.5 + (double)p->params[BK_PLATE_BANDWIDTH] * 0.45, sr);
 }
 
 bk_status bk_plate_init(bk_plate *p, float sample_rate, void *memory, size_t memory_size) {
@@ -124,7 +127,7 @@ bk_status bk_plate_init(bk_plate *p, float sample_rate, void *memory, size_t mem
     }
 
     for (int i = 0; i < BK_PLATE_NUM_PARAMS; i++) p->params[i] = k_params[i].def;
-    update_derived(p);
+    update_derived(p, -1);
     bk_plate_reset(p);
     return BK_OK;
 }
@@ -141,8 +144,10 @@ void bk_plate_reset(bk_plate *p) {
 
 void bk_plate_set_param(bk_plate *p, int param, float value) {
     if (param < 0 || param >= BK_PLATE_NUM_PARAMS) return;
-    p->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(p);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == p->params[param]) return;
+    p->params[param] = v;
+    update_derived(p, param);
 }
 
 float bk_plate_get_param(const bk_plate *p, int param) {

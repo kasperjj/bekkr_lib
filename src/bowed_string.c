@@ -120,16 +120,23 @@ static void retune(bk_bowed_string *s) {
     s->gain_free = voice_t60_gain(period, s->t60_free, sr);
 }
 
-static void update_derived(bk_bowed_string *s) {
+static void update_derived(bk_bowed_string *s, int param) {
+    const int all = param < 0;
     double d = s->params[BK_BOWED_STRING_DAMPING];
-    s->beta = 0.08 + 0.42 * (double)s->params[BK_BOWED_STRING_POSITION];
-    s->slope = (4.0 - 3.0 * (double)s->params[BK_BOWED_STRING_PRESSURE])
-             * pow(s->beta / 0.2, 0.25);
-    s->harmonics = pow(2.0, 3.0 - 1.5 * d);
-    s->gain_held = 0.99 - 0.03 * d;
-    s->t60_free = 0.35 - 0.15 * d;
-    s->bend_mult = voice_semitones(s->params[BK_BOWED_STRING_BEND]);
-    retune(s);
+    if (all || param == BK_BOWED_STRING_POSITION || param == BK_BOWED_STRING_PRESSURE) {
+        s->beta = 0.08 + 0.42 * (double)s->params[BK_BOWED_STRING_POSITION];
+        s->slope = (4.0 - 3.0 * (double)s->params[BK_BOWED_STRING_PRESSURE])
+                 * pow(s->beta / 0.2, 0.25);
+    }
+    if (all || param == BK_BOWED_STRING_DAMPING) {
+        s->harmonics = pow(2.0, 3.0 - 1.5 * d);
+        s->gain_held = 0.99 - 0.03 * d;
+        s->t60_free = 0.35 - 0.15 * d;
+    }
+    if (all || param == BK_BOWED_STRING_BEND)
+        s->bend_mult = voice_semitones(s->params[BK_BOWED_STRING_BEND]);
+    /* Pressure only shapes the bow's friction curve, not the tuning. */
+    if (param != BK_BOWED_STRING_PRESSURE) retune(s);
 }
 
 bk_status bk_bowed_string_init(bk_bowed_string *s, float sample_rate,
@@ -148,7 +155,7 @@ bk_status bk_bowed_string_init(bk_bowed_string *s, float sample_rate,
     s->dc_coef = exp(-BK_TWO_PI * 10.0 / sample_rate);
     s->gain_coef = bk_onepole_tau(GAIN_TAU, sample_rate);
     for (int i = 0; i < BK_BOWED_STRING_NUM_PARAMS; i++) s->params[i] = k_params[i].def;
-    update_derived(s);
+    update_derived(s, -1);
     bk_bowed_string_reset(s);
     return BK_OK;
 }
@@ -170,8 +177,10 @@ void bk_bowed_string_reset(bk_bowed_string *s) {
 
 void bk_bowed_string_set_param(bk_bowed_string *s, int param, float value) {
     if (param < 0 || param >= BK_BOWED_STRING_NUM_PARAMS) return;
-    s->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(s);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == s->params[param]) return;
+    s->params[param] = v;
+    update_derived(s, param);
 }
 
 float bk_bowed_string_get_param(const bk_bowed_string *s, int param) {
@@ -228,6 +237,9 @@ float bk_bowed_string_tick(bk_bowed_string *s) {
 
     voice_delay_write(&s->neck, bridge_refl + inject);
     voice_delay_write(&s->bridge, nut_refl + inject);
+    /* Idle once the bow has lifted and the string has rung out. */
+    s->quiet = s->active ? 0
+             : voice_quiet_update(s->quiet, fabs(at_bridge) + s->contact, s->bridge.len);
     s->mute += s->mute_coef * (at_bridge - s->mute);
     /* The body radiates no DC: the bow's mean push is blocked here, outside the loop. */
     double y = s->mute - s->dc_x + s->dc_coef * s->dc_y;
@@ -238,6 +250,10 @@ float bk_bowed_string_tick(bk_bowed_string *s) {
 
 void bk_bowed_string_process(bk_bowed_string *s, float *out, int frames) {
     for (int i = 0; i < frames; i++) out[i] = bk_bowed_string_tick(s);
+}
+
+int bk_bowed_string_active(const bk_bowed_string *s) {
+    return s->note_freq > 0.0 && (s->active || s->quiet < s->bridge.len);
 }
 
 /* ── Generic interface ────────────────────────────────────────────── */
@@ -253,7 +269,9 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_bowed_string_process((bk_bowed_string *)u, out[0], n);
 }
 static void  g_note_on(void *u, float hz, float vel) { bk_bowed_string_note_on((bk_bowed_string *)u, hz, vel); }
-static void  g_note_off(void *u) { bk_bowed_string_note_off((bk_bowed_string *)u); }
+static void  g_note_off(void *u, float hz) { (void)hz; bk_bowed_string_note_off((bk_bowed_string *)u); }
+
+static int   g_active(const void *u) { return bk_bowed_string_active((const bk_bowed_string *)u); }
 
 const bk_unit_class bk_bowed_string_class = {
     .id = "bowed_string",
@@ -280,4 +298,5 @@ const bk_unit_class bk_bowed_string_class = {
     .process = g_process,
     .note_on = g_note_on,
     .note_off = g_note_off,
+    .active = g_active,
 };

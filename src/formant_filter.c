@@ -30,9 +30,11 @@ static const bk_param_info k_params[BK_FORMANT_FILTER_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 1.0f, 0, NULL },
 };
 
-static void update_derived(bk_formant_filter *f) {
+static void update_derived(bk_formant_filter *f, int param) {
+    const int all = param < 0 || param == BK_FORMANT_FILTER_Q;
     double inv_q = 1.0 / (double)f->params[BK_FORMANT_FILTER_Q];
     for (int i = 0; i < 2; i++) {
+        if (!all && param != BK_FORMANT_FILTER_FORMANT1 + i) continue;
         double hz = f->params[BK_FORMANT_FILTER_FORMANT1 + i];
         dsp_svf_make(f->coef[i], dsp_svf_g(hz, f->sample_rate, 0.45), inv_q);
     }
@@ -43,7 +45,7 @@ bk_status bk_formant_filter_init(bk_formant_filter *f, float sample_rate) {
     memset(f, 0, sizeof(*f));
     f->sample_rate = sample_rate;
     for (int i = 0; i < BK_FORMANT_FILTER_NUM_PARAMS; i++) f->params[i] = k_params[i].def;
-    update_derived(f);
+    update_derived(f, -1);
     return BK_OK;
 }
 
@@ -53,8 +55,10 @@ void bk_formant_filter_reset(bk_formant_filter *f) {
 
 void bk_formant_filter_set_param(bk_formant_filter *f, int param, float value) {
     if (param < 0 || param >= BK_FORMANT_FILTER_NUM_PARAMS) return;
-    f->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(f);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == f->params[param]) return;
+    f->params[param] = v;
+    update_derived(f, param);
 }
 
 float bk_formant_filter_get_param(const bk_formant_filter *f, int param) {

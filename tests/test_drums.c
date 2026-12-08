@@ -263,6 +263,29 @@ static void test_clap(void) {
     CHECK(moved, "clap spread moves bursts");
 }
 
+/* active: idle at rest, busy right after a hit, idle once the hit has
+ * decayed (and then exactly silent), busy again on the next hit. */
+static void check_drum_active(const bk_unit_class *cls) {
+    void *u = bk_unit_new(cls, (float)SR);
+    float *out[1] = { g_buf };
+    CHECK(cls->active && !cls->active(u), "%s: idle before any hit", cls->id);
+    cls->note_on(u, 0.0f, 1.0f);
+    CHECK(cls->active(u), "%s: active right after trigger", cls->id);
+    cls->process(u, NULL, out, 256);
+    CHECK(cls->active(u) && peak_of(g_buf, 256) > 0.01f, "%s: sounding after trigger", cls->id);
+    int idle_ms = -1;
+    for (int ms = 0; ms < 10000 && idle_ms < 0; ms++) {
+        cls->process(u, NULL, out, SR / 1000);
+        if (!cls->active(u)) idle_ms = ms;
+    }
+    CHECK(idle_ms > 0, "%s: goes idle after the hit decays", cls->id);
+    cls->process(u, NULL, out, SR / 2);
+    CHECK(peak_of(g_buf, SR / 2) == 0.0f, "%s: silent once idle", cls->id);
+    cls->note_on(u, 0.0f, 0.5f);
+    CHECK(cls->active(u), "%s: retrigger wakes it", cls->id);
+    bk_unit_free(u);
+}
+
 void test_drums(void) {
     bk_test_unit_class(&bk_kick_class);
     bk_test_unit_class(&bk_snare_class);
@@ -274,4 +297,9 @@ void test_drums(void) {
     test_hat();
     test_rim();
     test_clap();
+    check_drum_active(&bk_kick_class);
+    check_drum_active(&bk_snare_class);
+    check_drum_active(&bk_hat_class);
+    check_drum_active(&bk_rim_class);
+    check_drum_active(&bk_clap_class);
 }

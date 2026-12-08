@@ -33,6 +33,26 @@ static void make_coefs(double coef[3][5], const float *params, double sr) {
                 params[BK_PARAMETRIC_EQ_HIGH], params[BK_PARAMETRIC_EQ_MID_FREQUENCY], sr);
 }
 
+/* Redesign only the band `param` belongs to (same math as dsp_eq3_make). */
+static void make_band(double coef[3][5], const float *params, double sr, int param) {
+    switch (param) {
+    case BK_PARAMETRIC_EQ_LOW:
+        dsp_biquad_make(coef[0], DSP_BQ_LOW_SHELF, 100.0, 0.7, params[BK_PARAMETRIC_EQ_LOW], sr);
+        break;
+    case BK_PARAMETRIC_EQ_MID:
+    case BK_PARAMETRIC_EQ_MID_FREQUENCY:
+        dsp_biquad_make(coef[1], DSP_BQ_PEAK, params[BK_PARAMETRIC_EQ_MID_FREQUENCY], 0.7,
+                        params[BK_PARAMETRIC_EQ_MID], sr);
+        break;
+    case BK_PARAMETRIC_EQ_HIGH:
+        dsp_biquad_make(coef[2], DSP_BQ_HIGH_SHELF, 8000.0, 0.7, params[BK_PARAMETRIC_EQ_HIGH], sr);
+        break;
+    default:
+        make_coefs(coef, params, sr);
+        break;
+    }
+}
+
 /* ── Mono ─────────────────────────────────────────────────────────── */
 
 bk_status bk_parametric_eq_init(bk_parametric_eq *e, float sample_rate) {
@@ -50,8 +70,10 @@ void bk_parametric_eq_reset(bk_parametric_eq *e) {
 
 void bk_parametric_eq_set_param(bk_parametric_eq *e, int param, float value) {
     if (param < 0 || param >= BK_PARAMETRIC_EQ_NUM_PARAMS) return;
-    e->params[param] = bk_param_sanitize(&k_params[param], value);
-    make_coefs(e->coef, e->params, e->sample_rate);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == e->params[param]) return;
+    e->params[param] = v;
+    make_band(e->coef, e->params, e->sample_rate, param);
 }
 
 float bk_parametric_eq_get_param(const bk_parametric_eq *e, int param) {
@@ -84,8 +106,10 @@ void bk_parametric_eq_stereo_reset(bk_parametric_eq_stereo *e) {
 
 void bk_parametric_eq_stereo_set_param(bk_parametric_eq_stereo *e, int param, float value) {
     if (param < 0 || param >= BK_PARAMETRIC_EQ_NUM_PARAMS) return;
-    e->params[param] = bk_param_sanitize(&k_params[param], value);
-    make_coefs(e->coef, e->params, e->sample_rate);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == e->params[param]) return;
+    e->params[param] = v;
+    make_band(e->coef, e->params, e->sample_rate, param);
 }
 
 float bk_parametric_eq_stereo_get_param(const bk_parametric_eq_stereo *e, int param) {

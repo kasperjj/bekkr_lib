@@ -35,14 +35,18 @@ static const bk_param_info k_params[BK_RIM_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LOG, 0.01f, 0.3f, 0.028125f, 0, NULL },
 };
 
-static void update_derived(bk_rim *r) {
+static void update_derived(bk_rim *r, int param) {
+    const int all = param < 0;
     double sr = r->sample_rate;
-    double freq_a = r->params[BK_RIM_TUNE];
-    double freq_b = freq_a + 7.0;
-    r->dt_a = freq_a / sr;
-    r->dt_b = freq_b / sr;
-    r->click_coef = bk_onepole_tau(0.005, sr);
-    r->amp_coef = bk_onepole_tau(r->params[BK_RIM_DECAY], sr);
+    if (all || param == BK_RIM_TUNE) {
+        double freq_a = r->params[BK_RIM_TUNE];
+        double freq_b = freq_a + 7.0;
+        r->dt_a = freq_a / sr;
+        r->dt_b = freq_b / sr;
+    }
+    if (all) r->click_coef = bk_onepole_tau(0.005, sr);
+    if (all || param == BK_RIM_DECAY)
+        r->amp_coef = bk_onepole_tau(r->params[BK_RIM_DECAY], sr);
 }
 
 bk_status bk_rim_init(bk_rim *r, float sample_rate) {
@@ -51,7 +55,7 @@ bk_status bk_rim_init(bk_rim *r, float sample_rate) {
     r->sample_rate = sample_rate;
     r->seed = DEFAULT_SEED;
     for (int i = 0; i < BK_RIM_NUM_PARAMS; i++) r->params[i] = k_params[i].def;
-    update_derived(r);
+    update_derived(r, -1);
     bk_rim_reset(r);
     return BK_OK;
 }
@@ -64,8 +68,10 @@ void bk_rim_reset(bk_rim *r) {
 
 void bk_rim_set_param(bk_rim *r, int param, float value) {
     if (param < 0 || param >= BK_RIM_NUM_PARAMS) return;
-    r->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(r);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == r->params[param]) return;
+    r->params[param] = v;
+    update_derived(r, param);
 }
 
 float bk_rim_get_param(const bk_rim *r, int param) {
@@ -110,6 +116,10 @@ void bk_rim_process(bk_rim *r, float *out, int frames) {
     for (int i = 0; i < frames; i++) out[i] = bk_rim_tick(r);
 }
 
+int bk_rim_active(const bk_rim *r) {
+    return r->amp_env >= BK_DRUM_SILENT || r->click_env >= BK_DRUM_SILENT;
+}
+
 /* ── Generic interface ────────────────────────────────────────────── */
 
 static bk_status g_init(void *u, float sr, void *mem, size_t size) {
@@ -128,6 +138,8 @@ static void  g_note_on(void *u, float hz, float vel) {
     (void)hz;
     bk_rim_trigger((bk_rim *)u, vel);
 }
+
+static int   g_active(const void *u) { return bk_rim_active((const bk_rim *)u); }
 
 const bk_unit_class bk_rim_class = {
     .id = "rim",
@@ -148,5 +160,6 @@ const bk_unit_class bk_rim_class = {
     .get_param = g_get,
     .process = g_process,
     .note_on = g_note_on,
+    .active = g_active,
     .seed = g_seed,
 };

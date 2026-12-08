@@ -22,8 +22,10 @@ static const bk_param_info k_params[BK_TRIM_NUM_PARAMS] = {
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, -1.0f, 1.0f, 0.0f, 0, NULL },
 };
 
-static void update_derived(bk_trim *t) {
-    double g = pow(10.0, (double)t->params[BK_TRIM_GAIN] / 20.0);
+static void update_derived(bk_trim *t, int param) {
+    if (param < 0 || param == BK_TRIM_GAIN)
+        t->gain = pow(10.0, (double)t->params[BK_TRIM_GAIN] / 20.0);
+    double g = t->gain;
     double pn = ((double)t->params[BK_TRIM_BALANCE] + 1.0) * 0.5;
     t->gain_l = g * ((pn <= 0.5) ? 1.0 : 2.0 * (1.0 - pn));
     t->gain_r = g * ((pn >= 0.5) ? 1.0 : 2.0 * pn);
@@ -34,7 +36,7 @@ bk_status bk_trim_init(bk_trim *t, float sample_rate) {
     memset(t, 0, sizeof(*t));
     t->sample_rate = sample_rate;
     for (int i = 0; i < BK_TRIM_NUM_PARAMS; i++) t->params[i] = k_params[i].def;
-    update_derived(t);
+    update_derived(t, -1);
     return BK_OK;
 }
 
@@ -42,8 +44,10 @@ void bk_trim_reset(bk_trim *t) { (void)t; }
 
 void bk_trim_set_param(bk_trim *t, int param, float value) {
     if (param < 0 || param >= BK_TRIM_NUM_PARAMS) return;
-    t->params[param] = bk_param_sanitize(&k_params[param], value);
-    update_derived(t);
+    float v = bk_param_sanitize(&k_params[param], value);
+    if (v == t->params[param]) return;
+    t->params[param] = v;
+    update_derived(t, param);
 }
 
 float bk_trim_get_param(const bk_trim *t, int param) {
