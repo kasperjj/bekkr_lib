@@ -195,6 +195,17 @@ effect on it. Every control becomes a param (`drums.level`,
 `keys.send.verb`, `master.glue.threshold`), and solo works across the
 tree without silencing effect returns. See `examples/mixdown.c`.
 
+### Metering
+
+Meters run on the audio thread and publish a snapshot every 2 ms that
+any thread can read without blocking it (`bekkr/meter.h`). Readings are
+in dB, ready to draw, with silence at a fixed floor of -120 dB, and the
+ballistics (needle fall, peak hold, RMS window, clip level) are params.
+A level reading has peak, peak hold, RMS, the highest peak since reset
+and a clip count, per side. Every mixer strip meters itself post- and
+pre-fader (`bk_mixer_meter_level`), and `level_meter` meters anything in
+a patch, also giving its level as control signals.
+
 `bekkr/harmony.h` builds the chords: scales, chord qualities, diatonic
 chords, voicings and inversions, and voice leading.
 `bekkr/chord_instruments.h` puts it together: ready-made pad, bell and
@@ -207,7 +218,7 @@ note_on(new), and legato is note_on(new) then note_off(old).
 
 ## Units
 
-98 units. Each links to its entry in the generated parameter reference,
+99 units. Each links to its entry in the generated parameter reference,
 [docs/units.md](docs/units.md).
 
 | Category | Units |
@@ -227,7 +238,7 @@ note_on(new), and legato is note_on(new) then note_off(old).
 | looper | [`stutter`](docs/units.md#stutter), [`tape_loop`](docs/units.md#tape_loop)
 | stereo | [`multiband_imager`](docs/units.md#multiband_imager), [`pan`](docs/units.md#pan), [`spectral_drift`](docs/units.md#spectral_drift), [`stereo_spread`](docs/units.md#stereo_spread), [`stereo_width`](docs/units.md#stereo_width)
 | control | [`combine`](docs/units.md#combine), [`env_ad`](docs/units.md#env_ad), [`env_adsr`](docs/units.md#env_adsr), [`env_ahd`](docs/units.md#env_ahd), [`env_follower`](docs/units.md#env_follower), [`gusts`](docs/units.md#gusts), [`lfo`](docs/units.md#lfo), [`lorenz`](docs/units.md#lorenz), [`mod_delay`](docs/units.md#mod_delay), [`mod_invert`](docs/units.md#mod_invert), [`noise_walk`](docs/units.md#noise_walk), [`pitch_sequencer`](docs/units.md#pitch_sequencer), [`random_lfo`](docs/units.md#random_lfo), [`sample_hold`](docs/units.md#sample_hold), [`slew`](docs/units.md#slew), [`step_sequencer`](docs/units.md#step_sequencer), [`tides`](docs/units.md#tides)
-| utility | [`channel`](docs/units.md#channel), [`gain`](docs/units.md#gain), [`trim`](docs/units.md#trim)
+| utility | [`channel`](docs/units.md#channel), [`gain`](docs/units.md#gain), [`level_meter`](docs/units.md#level_meter), [`trim`](docs/units.md#trim)
 
 ## Building
 

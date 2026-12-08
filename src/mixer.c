@@ -102,6 +102,7 @@ static int is_bus(const bk_mixer_builder *b, int s) {
 
 static int add_strip(bk_mixer_builder *b, const char *name, int kind, int parent) {
     if (!valid_name(name)) return fail(b, "strip name must be letters, digits, '_' or '-'", name);
+    if (strcmp(name, "meter") == 0) return fail(b, "reserved strip name", name);
     for (int i = 0; i < b->num_strips; i++)
         if (strcmp(b->strips[i].name, name) == 0) return fail(b, "duplicate strip name", name);
     if (kind != K_MASTER && !is_bus(b, parent)) return fail(b, "strip must feed a bus", name);
@@ -292,6 +293,7 @@ typedef struct {
     int *parent, *kind;
     int *solo_mute;             /* per strip: patch param of its solo mute, or -1 */
     int *source_node;           /* per strip: patch node of its source, or -1 */
+    int *channel_node;          /* per strip: patch node of its channel */
     int *control;               /* num_strips × BK_MIXER_NUM_CONTROLS mixer params */
     m_send *sends; int *send_param; int num_sends;
 } mixer_def;
@@ -397,7 +399,7 @@ static void free_def(mixer_def *d) {
     bk_patch_class_free(d->patch);
     for (int i = 0; i < d->num_strings; i++) free(d->strings[i]);
     free(d->strings); free(d->params); free(d->to_patch); free(d->solo_strip);
-    free(d->parent); free(d->kind); free(d->solo_mute); free(d->source_node);
+    free(d->parent); free(d->kind); free(d->solo_mute); free(d->source_node); free(d->channel_node);
     free(d->control); free(d->sends); free(d->send_param);
     free(d->id); free(d->name);
     free(d);
@@ -436,6 +438,33 @@ void *bk_mixer_source(const bk_unit_class *cls, void *mixer, int strip) {
     const mixer_def *d = mdef(cls);
     if (strip < 0 || strip >= d->num_strips || d->source_node[strip] < 0) return NULL;
     return bk_patch_node(d->patch, ((mixer_inst *)mixer)->patch, d->source_node[strip]);
+}
+
+static bk_channel *strip_channel(const bk_unit_class *cls, void *mixer, int strip) {
+    if (!cls || cls->init != m_init || !mixer) return NULL;
+    const mixer_def *d = mdef(cls);
+    if (strip < 0 || strip >= d->num_strips) return NULL;
+    return (bk_channel *)bk_patch_node(d->patch, ((mixer_inst *)mixer)->patch, d->channel_node[strip]);
+}
+
+bk_status bk_mixer_meter_level(const bk_unit_class *cls, void *mixer, int strip, int pre,
+                               bk_meter_stamp *stamp, bk_level_reading *out) {
+    bk_channel *c = strip_channel(cls, mixer, strip);
+    if (!c) return BK_ERR_ARGUMENT;
+    bk_level_meter_read(bk_channel_level_meter(c, pre), stamp, out);
+    return BK_OK;
+}
+
+void bk_mixer_meter_reset(const bk_unit_class *cls, void *mixer, int strip) {
+    if (!cls || cls->init != m_init) return;
+    int n = mdef(cls)->num_strips;
+    for (int s = 0; s < n; s++) {
+        if (strip >= 0 && s != strip) continue;
+        bk_channel *c = strip_channel(cls, mixer, s);
+        if (!c) continue;
+        bk_level_meter_request_reset(bk_channel_level_meter(c, 0));
+        bk_level_meter_request_reset(bk_channel_level_meter(c, 1));
+    }
 }
 
 /* ── Compiling to a patch ─────────────────────────────────────────── */
@@ -576,6 +605,7 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
         free(n);
         send_node[i] = sn;
         bk_patch_set(pb, sn, BK_CHANNEL_LEVEL, sd->db);
+        bk_patch_set(pb, sn, BK_CHANNEL_METER, BK_CHANNEL_METER_OFF);
         int ch = cs[sd->from].channel, o = sd->pre ? 2 : 0;
         stage_t sst = { { sn, -1 }, 0, 2 };
         connect_into(pb, &sst, (tap_t){ ch, o, ch, o + 1, 2 });
@@ -593,7 +623,7 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
     }
 
     /* params: the mixer's list, and the patch params behind it */
-    int max_params = ns * (BK_MIXER_NUM_CONTROLS + 1) + b->num_sends + b->num_exposes;
+    int max_params = ns * (BK_MIXER_NUM_CONTROLS + 1) + b->num_sends + b->num_exposes + 5;
     d->to_patch = (int *)malloc((size_t)max_params * sizeof(int));
     d->solo_strip = (int *)malloc((size_t)max_params * sizeof(int));
     d->strings = (char **)calloc((size_t)(2 * max_params + 2), sizeof(char *));
@@ -676,6 +706,22 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
         np++;
     }
 
+    /* metering settings: one param each, shared by every strip */
+    static const int k_meter_params[5] = { BK_CHANNEL_METER, BK_CHANNEL_METER_FALL,
+        BK_CHANNEL_METER_HOLD, BK_CHANNEL_METER_WINDOW, BK_CHANNEL_METER_CLIP };
+    static const char *const k_meter_ids[5] = { "meter.mode", "meter.fall", "meter.hold",
+        "meter.window", "meter.clip" };
+    static const char *const k_meter_names[5] = { "Metering", "Meter Fall", "Meter Hold",
+        "Meter RMS Window", "Meter Clip Level" };
+    for (int k = 0; k < 5; k++) {
+        int ex = bk_patch_expose(pb, k_meter_ids[k], k_meter_names[k], cs[0].channel, k_meter_params[k]);
+        for (int s = 1; s < ns && ex >= 0; s++)
+            bk_patch_expose_also(pb, ex, cs[s].channel, k_meter_params[k], 0.0f, 1.0f);
+        d->to_patch[np] = npatch++;
+        d->solo_strip[np] = -1;
+        np++;
+    }
+
     const bk_unit_class *patch = bk_patch_build(pb);
     if (!patch) {
         fail(b, "patch", bk_patch_error(pb));
@@ -689,10 +735,11 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
     d->parent = (int *)malloc((size_t)ns * sizeof(int));
     d->kind = (int *)malloc((size_t)ns * sizeof(int));
     d->source_node = (int *)malloc((size_t)ns * sizeof(int));
+    d->channel_node = (int *)malloc((size_t)ns * sizeof(int));
     d->sends = (m_send *)malloc((size_t)(b->num_sends + 1) * sizeof(m_send));
     d->id = dup_str(b->id);
     d->name = dup_str(b->name);
-    if (!d->params || !d->parent || !d->kind || !d->source_node || !d->sends || !d->id || !d->name) {
+    if (!d->params || !d->parent || !d->kind || !d->source_node || !d->channel_node || !d->sends || !d->id || !d->name) {
         free(solo_def);
         goto oom;
     }
@@ -716,6 +763,7 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
         d->parent[s] = b->strips[s].parent;
         d->kind[s] = b->strips[s].kind;
         d->source_node[s] = cs[s].source;
+        d->channel_node[s] = cs[s].channel;
     }
     memcpy(d->sends, b->sends, (size_t)b->num_sends * sizeof(m_send));
     d->num_sends = b->num_sends;

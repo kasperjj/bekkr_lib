@@ -38,6 +38,11 @@
  * soloed bus; buses are never silenced by solo, so effect returns keep
  * playing what the soloed channels send them.
  *
+ * Metering: every strip meters its level post- and pre-fader; read it
+ * with bk_mixer_meter_level(). The ballistics are mixer params shared by
+ * all strips: "meter.mode", "meter.fall", "meter.hold", "meter.window",
+ * "meter.clip" ("meter" is therefore not a strip name).
+ *
  * Notes are not routed: play a source channel's unit through
  * bk_mixer_source(). Inserts with lookahead (maximizer) delay their path;
  * the mixer does not compensate, so keep them on the master.
@@ -61,6 +66,7 @@
 #define BEKKR_MIXER_H
 
 #include "bekkr/core.h"
+#include "bekkr/meter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -136,6 +142,15 @@ int bk_mixer_send_param_index(const bk_unit_class *cls, int from, int bus);
  * notes on it. NULL for other strips. */
 const bk_unit_class *bk_mixer_source_class(const bk_unit_class *cls, int strip);
 void *bk_mixer_source(const bk_unit_class *cls, void *mixer, int strip);
+
+/* Level of a strip, post-fader (pre = 0) or pre-fader (1), from any
+ * thread (see bekkr/meter.h). Pre-fader readings stay at the floor while
+ * the "meter.mode" param is post-only. */
+bk_status bk_mixer_meter_level(const bk_unit_class *cls, void *mixer, int strip, int pre,
+                               bk_meter_stamp *stamp, bk_level_reading *out);
+/* Clears a strip's (or with strip -1 every strip's) latched maxima and
+ * clip counts at the next block, from any thread. */
+void bk_mixer_meter_reset(const bk_unit_class *cls, void *mixer, int strip);
 
 #ifdef __cplusplus
 }

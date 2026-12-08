@@ -12,6 +12,7 @@
 #define SMOOTH_SECONDS 0.005   /* one-pole time constant of every gain */
 
 static const char *const k_sources[] = { "Stereo", "Mono" };
+static const char *const k_meters[] = { "Off", "Post-fader", "Post- and pre-fader" };
 
 static const bk_param_info k_params[BK_CHANNEL_NUM_PARAMS] = {
     { "trim", "Trim", "dB",
@@ -40,7 +41,34 @@ static const bk_param_info k_params[BK_CHANNEL_NUM_PARAMS] = {
       "Stereo uses both inputs and pans as a balance; mono uses the left input "
       "and pans it with constant power.",
       BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.0f, 2, k_sources },
+    { "meter", "Metering", "",
+      "Which level meters run: none, post-fader, or post- and pre-fader (to see "
+      "the level going into the fader, for gain staging).",
+      BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 2.0f, 2.0f, 3, k_meters },
+    { "meter_fall", "Meter Fall", "dB/s",
+      "How fast the peak needle falls back.",
+      BK_PARAM_FLOAT, BK_CURVE_LOG, 1.0f, 200.0f, 20.0f, 0, NULL },
+    { "meter_hold", "Meter Hold", "s",
+      "How long the peak hold marker stays up.",
+      BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 10.0f, 1.5f, 0, NULL },
+    { "meter_window", "Meter RMS Window", "s",
+      "Averaging time of the RMS reading (0.3 reads like a VU meter).",
+      BK_PARAM_FLOAT, BK_CURVE_LOG, 0.01f, 3.0f, 0.3f, 0, NULL },
+    { "meter_clip", "Meter Clip Level", "dBFS",
+      "Samples at or over this level count as clips.",
+      BK_PARAM_FLOAT, BK_CURVE_LINEAR, -20.0f, 6.0f, 0.0f, 0, NULL },
 };
+
+static void apply_ballistics(bk_channel *c) {
+    bk_level_ballistics b = { c->params[BK_CHANNEL_METER_FALL], c->params[BK_CHANNEL_METER_HOLD],
+                              c->params[BK_CHANNEL_METER_WINDOW], c->params[BK_CHANNEL_METER_CLIP] };
+    bk_level_meter_set_ballistics(&c->post_meter, &b);
+    bk_level_meter_set_ballistics(&c->pre_meter, &b);
+}
+
+bk_level_meter *bk_channel_level_meter(bk_channel *c, int pre) {
+    return pre ? &c->pre_meter : &c->post_meter;
+}
 
 static const bk_port_info k_inputs[2] = {
     { "in_left", "In L", "", "Left input, or the mono input.", BK_PORT_AUDIO, -1.0f, 1.0f },
@@ -84,6 +112,9 @@ bk_status bk_channel_init(bk_channel *c, float sample_rate) {
     c->sample_rate = sample_rate;
     for (int i = 0; i < BK_CHANNEL_NUM_PARAMS; i++) c->params[i] = k_params[i].def;
     c->coef = (float)(1.0 - exp(-1.0 / (SMOOTH_SECONDS * sample_rate)));
+    bk_level_meter_init(&c->post_meter, sample_rate);
+    bk_level_meter_init(&c->pre_meter, sample_rate);
+    apply_ballistics(c);
     update_targets(c);
     bk_channel_reset(c);
     return BK_OK;
@@ -94,6 +125,8 @@ void bk_channel_reset(bk_channel *c) {
     c->pre[0] = c->pre_target[0];
     c->pre[1] = c->pre_target[1];
     c->post = c->post_target;
+    bk_level_meter_clear(&c->post_meter);
+    bk_level_meter_clear(&c->pre_meter);
 }
 
 void bk_channel_set_param(bk_channel *c, int param, float value) {
@@ -101,7 +134,8 @@ void bk_channel_set_param(bk_channel *c, int param, float value) {
     float v = bk_param_sanitize(&k_params[param], value);
     if (v == c->params[param]) return;
     c->params[param] = v;
-    update_targets(c);
+    if (param >= BK_CHANNEL_METER_FALL) apply_ballistics(c);
+    else update_targets(c);
 }
 
 float bk_channel_get_param(const bk_channel *c, int param) {
@@ -109,9 +143,8 @@ float bk_channel_get_param(const bk_channel *c, int param) {
     return c->params[param];
 }
 
-void bk_channel_process(bk_channel *c, const float *in_l, const float *in_r,
-                        float *post_l, float *post_r, float *pre_l, float *pre_r,
-                        int frames) {
+static void mix(bk_channel *c, const float *in_l, const float *in_r,
+                float *post_l, float *post_r, float *pre_l, float *pre_r, int frames) {
     const int mono = (int)c->params[BK_CHANNEL_SOURCE] == BK_CHANNEL_MONO || !in_r;
     const float k = c->coef;
     float gl = c->pre[0], gr = c->pre[1], gp = c->post;
@@ -143,6 +176,16 @@ void bk_channel_process(bk_channel *c, const float *in_l, const float *in_r,
         if (post_r) post_r[i] = r * gp;
     }
     c->pre[0] = gl; c->pre[1] = gr; c->post = gp;
+}
+
+void bk_channel_process(bk_channel *c, const float *in_l, const float *in_r,
+                        float *post_l, float *post_r, float *pre_l, float *pre_r,
+                        int frames) {
+    mix(c, in_l, in_r, post_l, post_r, pre_l, pre_r, frames);
+    int meter = (int)c->params[BK_CHANNEL_METER];
+    if (meter >= BK_CHANNEL_METER_POST) bk_level_meter_process(&c->post_meter, post_l, post_r, frames);
+    if (meter == BK_CHANNEL_METER_POST_PRE && pre_l)
+        bk_level_meter_process(&c->pre_meter, pre_l, pre_r, frames);
 }
 
 /* ── Generic interface ────────────────────────────────────────────── */

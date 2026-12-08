@@ -260,6 +260,7 @@ void test_reverbs(void);
 void test_voices(void);
 void test_sampler(void);
 void test_mixer(void);
+void test_meters(void);
 
 int main(void) {
     test_helpers();
@@ -286,6 +287,7 @@ int main(void) {
     test_voices();
     test_sampler();
     test_mixer();
+    test_meters();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

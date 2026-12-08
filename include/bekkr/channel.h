@@ -22,6 +22,10 @@
  * few milliseconds so faders and mutes never click. Levels are in dB;
  * the fader's bottom (-80 dB) is silence.
  *
+ * Metering: the channel meters its post-fader signal and, by default,
+ * its pre-fader signal too (bk_channel_level_meter, bekkr/meter.h), with
+ * adjustable ballistics; turn either off to save the little it costs.
+ *
  * Example:
  *   bk_channel ch;
  *   bk_channel_init(&ch, 48000.0f);
@@ -34,6 +38,7 @@
 #define BEKKR_CHANNEL_H
 
 #include "bekkr/core.h"
+#include "bekkr/meter.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -47,6 +52,11 @@ typedef enum bk_channel_param {
     BK_CHANNEL_MUTE,        /* bool, default 0 */
     BK_CHANNEL_SOLO_MUTE,   /* bool, default 0: muted by a mixer's solo logic */
     BK_CHANNEL_SOURCE,      /* enum bk_channel_source, default stereo */
+    BK_CHANNEL_METER,       /* enum bk_channel_metering, default post and pre */
+    BK_CHANNEL_METER_FALL,  /* dB/s, 1 .. 200, default 20 */
+    BK_CHANNEL_METER_HOLD,  /* s, 0 .. 10, default 1.5 */
+    BK_CHANNEL_METER_WINDOW,/* s, 0.01 .. 3, default 0.3: RMS averaging */
+    BK_CHANNEL_METER_CLIP,  /* dBFS, -20 .. 6, default 0 */
     BK_CHANNEL_NUM_PARAMS
 } bk_channel_param;
 
@@ -54,6 +64,12 @@ typedef enum bk_channel_source {
     BK_CHANNEL_STEREO = 0,
     BK_CHANNEL_MONO           /* left input only, panned */
 } bk_channel_source;
+
+typedef enum bk_channel_meter {
+    BK_CHANNEL_METER_OFF = 0,
+    BK_CHANNEL_METER_POST,       /* post-fader only */
+    BK_CHANNEL_METER_POST_PRE    /* post- and pre-fader */
+} bk_channel_metering;
 
 #define BK_CHANNEL_SILENT_DB (-80.0f)
 
@@ -63,6 +79,7 @@ typedef struct bk_channel {
     float  coef;                  /* smoothing coefficient */
     float  pre_target[2], post_target;
     float  pre[2], post;          /* smoothed gains */
+    bk_level_meter post_meter, pre_meter;
 } bk_channel;
 
 bk_status bk_channel_init(bk_channel *c, float sample_rate);
@@ -74,6 +91,11 @@ float bk_channel_get_param(const bk_channel *c, int param);
 void  bk_channel_process(bk_channel *c, const float *in_l, const float *in_r,
                          float *post_l, float *post_r, float *pre_l, float *pre_r,
                          int frames);
+
+/* The post- (pre = 0) or pre-fader (1) level meter: read it from any
+ * thread with bk_level_meter_read(). The pre-fader meter only runs when
+ * the pre outputs are given to process(). */
+bk_level_meter *bk_channel_level_meter(bk_channel *c, int pre);
 
 extern const bk_unit_class bk_channel_class;
 
