@@ -9,7 +9,8 @@
  * summing several voices. Generator: no input, mono output.
  *
  * The oscillator runs continuously; gate it with an envelope or VCA.
- * Use bk_note_to_hz() to play MIDI notes.
+ * Use bk_note_to_hz() to play MIDI notes. Through the generic class,
+ * note_on sets the frequency (velocity is ignored; there is no gate).
  *
  * References:
  *   V. Välimäki and A. Huovilainen, "Antialiasing oscillators in

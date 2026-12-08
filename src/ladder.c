@@ -108,14 +108,23 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
 }
 
 const bk_unit_class bk_ladder_class = {
-    "ladder", "Ladder Filter", "filter",
-    "Nonlinear lowpass with saturating stages: warm, slightly dirty, and "
-    "resonance that thins the bass on its way to self-oscillation. Drive "
-    "leans harder into the grit. The acid filter.",
-    "A. Huovilainen, \"Non-linear digital implementation of the Moog ladder "
-    "filter\", Proc. DAFx-04, 2004.",
-    1, 1,
-    BK_LADDER_NUM_PARAMS, k_params,
-    sizeof(bk_ladder),
-    NULL, g_init, g_reset, g_set, g_get, g_process,
+    .id = "ladder",
+    .name = "Ladder Filter",
+    .category = "filter",
+    .description = "Nonlinear lowpass with saturating stages: warm, slightly dirty, and "
+        "resonance that thins the bass on its way to self-oscillation. Drive "
+        "leans harder into the grit. The acid filter.",
+    .references = "A. Huovilainen, \"Non-linear digital implementation of the Moog ladder "
+        "filter\", Proc. DAFx-04, 2004.",
+    .num_inputs = 1,
+    .num_outputs = 1,
+    .num_params = BK_LADDER_NUM_PARAMS,
+    .params = k_params,
+    .state_size = sizeof(bk_ladder),
+    .memory_size = NULL,
+    .init = g_init,
+    .reset = g_reset,
+    .set_param = g_set,
+    .get_param = g_get,
+    .process = g_process,
 };

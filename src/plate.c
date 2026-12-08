@@ -279,13 +279,22 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
 }
 
 const bk_unit_class bk_plate_class = {
-    "plate", "Plate Reverb", "reverb",
-    "The classic studio plate: instant dense bloom, bright sheen, more "
-    "splash than space. Flatters drums and percussive material.",
-    "J. Dattorro, \"Effect Design, Part 1: Reverberator and Other Filters\", "
-    "J. Audio Eng. Soc. 45(9), 1997.",
-    2, 2,
-    BK_PLATE_NUM_PARAMS, k_params,
-    sizeof(bk_plate),
-    bk_plate_memory_size, g_init, g_reset, g_set, g_get, g_process,
+    .id = "plate",
+    .name = "Plate Reverb",
+    .category = "reverb",
+    .description = "The classic studio plate: instant dense bloom, bright sheen, more "
+        "splash than space. Flatters drums and percussive material.",
+    .references = "J. Dattorro, \"Effect Design, Part 1: Reverberator and Other Filters\", "
+        "J. Audio Eng. Soc. 45(9), 1997.",
+    .num_inputs = 2,
+    .num_outputs = 2,
+    .num_params = BK_PLATE_NUM_PARAMS,
+    .params = k_params,
+    .state_size = sizeof(bk_plate),
+    .memory_size = bk_plate_memory_size,
+    .init = g_init,
+    .reset = g_reset,
+    .set_param = g_set,
+    .get_param = g_get,
+    .process = g_process,
 };

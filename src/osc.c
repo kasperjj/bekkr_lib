@@ -119,14 +119,29 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_osc_process((bk_osc *)u, out[0], n);
 }
 
+static void  g_note_on(void *u, float hz, float vel) {
+    (void)vel;
+    bk_osc_set_param((bk_osc *)u, BK_OSC_FREQUENCY, hz);
+}
+
 const bk_unit_class bk_osc_class = {
-    "osc", "Oscillator", "oscillator",
-    "Sine, triangle, and anti-aliased saw and square, clean across the "
-    "whole range, with glide, fine detune and pitch bend.",
-    "V. Valimaki and A. Huovilainen, \"Antialiasing oscillators in "
-    "subtractive synthesis\", IEEE Signal Processing Magazine 24(2), 2007.",
-    0, 1,
-    BK_OSC_NUM_PARAMS, k_params,
-    sizeof(bk_osc),
-    NULL, g_init, g_reset, g_set, g_get, g_process,
+    .id = "osc",
+    .name = "Oscillator",
+    .category = "oscillator",
+    .description = "Sine, triangle, and anti-aliased saw and square, clean across the "
+        "whole range, with glide, fine detune and pitch bend.",
+    .references = "V. Valimaki and A. Huovilainen, \"Antialiasing oscillators in "
+        "subtractive synthesis\", IEEE Signal Processing Magazine 24(2), 2007.",
+    .num_inputs = 0,
+    .num_outputs = 1,
+    .num_params = BK_OSC_NUM_PARAMS,
+    .params = k_params,
+    .state_size = sizeof(bk_osc),
+    .memory_size = NULL,
+    .init = g_init,
+    .reset = g_reset,
+    .set_param = g_set,
+    .get_param = g_get,
+    .process = g_process,
+    .note_on = g_note_on,
 };

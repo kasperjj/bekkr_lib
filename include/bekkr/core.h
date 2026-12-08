@@ -100,7 +100,11 @@ typedef struct bk_param_info {
  *
  * Generic process uses arrays of channel pointers: in[0..num_inputs-1],
  * out[0..num_outputs-1]. Generators have num_inputs == 0 and receive
- * in == NULL. */
+ * in == NULL. Units with more than one input document what each channel
+ * means (e.g. stereo L/R, or carrier + modulator).
+ *
+ * Unit definitions use designated initializers, so fields added later
+ * default to NULL/0. */
 
 typedef struct bk_unit_class {
     const char *id;           /* stable machine name, e.g. "ladder" */
@@ -123,6 +127,12 @@ typedef struct bk_unit_class {
     void  (*set_param)(void *unit, int param, float value);
     float (*get_param)(const void *unit, int param);
     void  (*process)(void *unit, const float *const *in, float *const *out, int frames);
+
+    /* Optional note input; NULL when the unit takes no notes. Pitched
+     * voices start (or glide to) `frequency` Hz; percussion ignores the
+     * frequency and fires. `velocity` is 0 .. 1. */
+    void  (*note_on)(void *unit, float frequency, float velocity);
+    void  (*note_off)(void *unit);
 } bk_unit_class;
 
 /* ── Registry ─────────────────────────────────────────────────────── */
