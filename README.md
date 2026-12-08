@@ -149,6 +149,14 @@ can run at a different phase in every voice. `bk_poly_set_voices()`
 assigns notes to voices directly, for fixed voice roles and doubled
 notes.
 
+Voice stealing is a sound-design tool too. `poly_voices` limits how many
+voices may sound and can be changed (or modulated) while playing:
+lowering it releases the excess notes chosen by `poly_steal`, raising it
+frees voices. Steal policies include newest (earlier notes hold like a
+drone), highest (the bass is safe) and lowest (the top line is safe), and
+`poly_steal_glide` makes a stolen voice slide to its new note instead of
+restarting, so few voices with long glides smear chords together.
+
 `bekkr/harmony.h` builds the chords: scales, chord qualities, diatonic
 chords, voicings and inversions, and voice leading.
 `bekkr/chord_instruments.h` puts it together: ready-made pad, bell and

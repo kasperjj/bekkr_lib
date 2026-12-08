@@ -541,6 +541,73 @@ static void test_no_active(void) {
     bk_poly_class_free(c);
 }
 
+/* ── Creative stealing ────────────────────────────────────────────── */
+
+/* Hold 100, 300, 200 on two voices... then play `next`; return the sum. */
+static float steal_case(bk_poly_steal mode, float next) {
+    rig g = make(3);
+    if (!g.u) return -1.0f;
+    setp(&g, BK_POLY_STEAL, (float)mode);
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    g.cls->note_on(g.u, 300.0f, 1.0f);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    g.cls->note_on(g.u, next, 1.0f);
+    float v = run(&g, 10);
+    drop(&g);
+    return v;
+}
+
+static void test_creative_stealing(void) {
+    CHECK(near(steal_case(BK_POLY_STEAL_NEWEST, 400.0f), CP(0.8f)), "newest: 200 gives way");
+    CHECK(near(steal_case(BK_POLY_STEAL_HIGHEST, 400.0f), CP(0.7f)), "highest: 300 gives way");
+    CHECK(near(steal_case(BK_POLY_STEAL_LOWEST, 400.0f), CP(0.9f)), "lowest: 100 gives way");
+
+    /* newest: a held drone stays while the last voice keeps changing */
+    rig g = make(2);
+    if (!g.u) return;
+    setp(&g, BK_POLY_STEAL, BK_POLY_STEAL_NEWEST);
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    for (int i = 2; i <= 5; i++) g.cls->note_on(g.u, 100.0f * (float)i, 1.0f);
+    CHECK(near(run(&g, 10), CP(0.6f)), "newest keeps the first note: %g", g.l[9]);
+    drop(&g);
+
+    /* steal glide: the stolen held voice slides (new on before old off) */
+    g = make(2);
+    if (!g.u) return;
+    setp(&g, BK_POLY_STEAL_GLIDE, 1.0f);
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    g_nlog = 0;
+    g.cls->note_on(g.u, 300.0f, 1.0f);
+    CHECK(g_nlog == 2 && g_log[0].op == '+' && g_log[0].f == 300.0f && g_log[1].op == '-' &&
+          g_log[1].f == 100.0f && g_log[0].who == g_log[1].who, "steal glide is a legato move");
+    CHECK(near(run(&g, 10), CP(0.5f)), "steal glide sounds the new note");
+    setp(&g, BK_POLY_STEAL_GLIDE, 0.0f);
+    g_nlog = 0;
+    g.cls->note_on(g.u, 400.0f, 1.0f);
+    CHECK(g_nlog == 2 && g_log[0].op == '-' && g_log[1].op == '+', "plain steal retriggers");
+    drop(&g);
+}
+
+static void test_live_voice_count(void) {
+    rig g = make(6);
+    if (!g.u) return;
+    setp(&g, BK_POLY_STEAL, BK_POLY_STEAL_HIGHEST);
+    for (int i = 1; i <= 4; i++) g.cls->note_on(g.u, 100.0f * (float)i, 1.0f);
+    CHECK(near(run(&g, 10), CP(1.0f)), "four notes");
+    setp(&g, BK_POLY_VOICES, 2);
+    CHECK(near(run(&g, 10), CP(1.0f)), "lowering lets the released notes ring");
+    CHECK(near(run(&g, RELEASE_SAMPLES + 64), CP(0.3f)), "lowering released the two highest: %g", g.l[63]);
+    g.cls->note_on(g.u, 500.0f, 1.0f);
+    CHECK(near(run(&g, 10), CP(0.6f)), "at the limit a new note steals (highest: 200): %g", g.l[9]);
+    setp(&g, BK_POLY_VOICES, 4);
+    g.cls->note_on(g.u, 600.0f, 1.0f);
+    g.cls->note_on(g.u, 700.0f, 1.0f);
+    CHECK(near(run(&g, 10), CP(1.9f)) && bk_poly_voices_sounding(g.u) == 4,
+          "raising frees voices without touching held notes: %g", g.l[9]);
+    drop(&g);
+}
+
 void test_poly(void) {
     test_build();
     test_allocation();
@@ -552,5 +619,7 @@ void test_poly(void) {
     test_signals();
     test_set_voices();
     test_no_active();
+    test_creative_stealing();
+    test_live_voice_count();
     test_real_voice();
 }

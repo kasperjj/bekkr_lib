@@ -36,7 +36,8 @@ typedef struct poly_def {
 
 static const char *const k_modes[] = { "Poly", "Mono", "Legato" };
 static const char *const k_prios[] = { "Last", "Lowest", "Highest" };
-static const char *const k_steal[] = { "Released first", "Oldest", "Quietest", "None" };
+static const char *const k_steal[] = { "Released first", "Oldest", "Quietest", "None",
+                                       "Newest", "Highest", "Lowest" };
 static const char *const k_pans[] = { "Centre", "Alternate", "Spread", "Random", "Pitch" };
 
 static const bk_param_info k_poly_params[BK_POLY_NUM_PARAMS] = {
@@ -51,8 +52,11 @@ static const bk_param_info k_poly_params[BK_POLY_NUM_PARAMS] = {
       "In mono and legato modes, which held note sounds.",
       BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 2.0f, 0.0f, 3, k_prios },
     { "poly_steal", "Steal", "",
-      "Which voice a new note takes when all are busy.",
-      BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 3.0f, 0.0f, 4, k_steal },
+      "Which note gives up its voice when all voices are in use (and which notes are "
+      "released when the voice count is lowered): the oldest released one, the oldest, "
+      "the quietest, none (new notes are dropped), the newest (earlier notes hold like a "
+      "drone), the highest (the bass is safe) or the lowest (the top line is safe).",
+      BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 6.0f, 0.0f, 7, k_steal },
     { "poly_unison", "Unison", "",
       "Voices per note, detuned and spread for thickness.",
       BK_PARAM_INT, BK_CURVE_LINEAR, 1.0f, 8.0f, 1.0f, 0, NULL },
@@ -69,6 +73,10 @@ static const bk_param_info k_poly_params[BK_POLY_NUM_PARAMS] = {
     { "poly_pan_amount", "Pan Amount", "",
       "How wide the note placement goes, from centred to hard left and right.",
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.5f, 0, NULL },
+    { "poly_steal_glide", "Steal Glide", "",
+      "A stolen voice slides from its old note to the new one (a legato move) instead "
+      "of restarting: with few voices and long glides, chords smear into each other.",
+      BK_PARAM_BOOL, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.0f, 0, NULL },
 };
 
 /* Per-voice signals. */
@@ -149,7 +157,8 @@ typedef struct {
     float    mono_key;          /* sounding mono note, 0 if none */
     uint32_t counter;
     int      next;              /* round robin */
-    int      unison, num_slots; /* current grouping */
+    int      unison, num_slots; /* current grouping: slots in the pool */
+    int      limit;             /* slots that may be in use at once (`voices`) */
     double   level_coef;
     float    sample_rate;
 } poly_inst;
@@ -321,12 +330,57 @@ static int same_key(float a, float b) {
     return a > 0.0f && b > 0.0f && fabsf(a / b - 1.0f) < 1e-4f;
 }
 
-/* Choose a slot for a new note in poly mode, or -1 to drop it. */
-static int pick_slot(poly_inst *p, float key) {
+static int steal_glide(const poly_inst *p) {
+    return p->params[p->d->voice_np + BK_POLY_STEAL_GLIDE] != 0.0f;
+}
+
+static int is_mono(const poly_inst *p) {
+    return (int)p->params[p->d->voice_np + BK_POLY_MODE] != BK_POLY_MODE_POLY;
+}
+
+/* The slot the steal policy gives up, among slots in use (held ones
+ * only if held_only), or -1. */
+static int victim(const poly_inst *p, int mode, int held_only) {
+    int best = -1;
+    for (int s = 0; s < p->num_slots; s++) {
+        const slot_t *a = &p->slots[s];
+        if (a->state == SLOT_FREE || slot_idle(p, s)) continue;
+        if (held_only && a->state != SLOT_HELD) continue;
+        if (best < 0) { best = s; continue; }
+        const slot_t *b = &p->slots[best];
+        int better;
+        switch (mode) {
+        case BK_POLY_STEAL_QUIETEST: better = slot_level(p, s) < slot_level(p, best); break;
+        case BK_POLY_STEAL_OLDEST:   better = a->age < b->age; break;
+        case BK_POLY_STEAL_NONE:
+        case BK_POLY_STEAL_NEWEST:   better = a->age > b->age; break;
+        case BK_POLY_STEAL_HIGHEST:  better = a->key > b->key; break;
+        case BK_POLY_STEAL_LOWEST:   better = a->key < b->key; break;
+        default:
+            if ((a->state == SLOT_RELEASED) != (b->state == SLOT_RELEASED))
+                better = a->state == SLOT_RELEASED;
+            else
+                better = a->age < b->age;
+        }
+        if (better) best = s;
+    }
+    return best;
+}
+
+static int slots_in_use(const poly_inst *p) {
+    int n = 0;
+    for (int s = 0; s < p->num_slots; s++) n += !slot_idle(p, s);
+    return n;
+}
+
+/* Choose a slot for a new note in poly mode, or -1 to drop it. Sets
+ * *stolen when the slot was taken from another note. */
+static int pick_slot(poly_inst *p, float key, int *stolen) {
     int ns = p->num_slots;
+    *stolen = 0;
     for (int s = 0; s < ns; s++)
         if (p->slots[s].state != SLOT_FREE && same_key(p->slots[s].key, key)) return s;
-    for (int i = 0; i < ns; i++) {
+    for (int i = 0; i < ns && slots_in_use(p) < p->limit; i++) {
         int s = (p->next + i) % ns;
         if (slot_idle(p, s)) {
             /* A voice picked from idle starts fresh, so gliding units do
@@ -341,25 +395,28 @@ static int pick_slot(poly_inst *p, float key) {
         }
     }
     int steal = (int)p->params[p->d->voice_np + BK_POLY_STEAL];
-    int best = -1;
-    for (int s = 0; s < ns; s++) {
-        const slot_t *a = &p->slots[s];
-        if (best < 0) { best = s; continue; }
-        const slot_t *b = &p->slots[best];
-        int better;
-        switch (steal) {
-        case BK_POLY_STEAL_QUIETEST: better = slot_level(p, s) < slot_level(p, best); break;
-        case BK_POLY_STEAL_OLDEST:   better = a->age < b->age; break;
-        case BK_POLY_STEAL_NONE:     return -1;
-        default:
-            if ((a->state == SLOT_RELEASED) != (b->state == SLOT_RELEASED))
-                better = a->state == SLOT_RELEASED;
-            else
-                better = a->age < b->age;
-        }
-        if (better) best = s;
+    if (steal == BK_POLY_STEAL_NONE) return -1;
+    int s = victim(p, steal, 0);
+    *stolen = s >= 0;
+    return s;
+}
+
+/* Fit the notes in use to a new `voices` limit: lowering releases the
+ * excess held notes the steal policy picks; raising frees voices. */
+static void apply_limit(poly_inst *p) {
+    int voices = (int)p->params[p->d->voice_np + BK_POLY_VOICES];
+    p->limit = voices / p->unison;
+    if (p->limit < 1) p->limit = 1;
+    if (is_mono(p)) return;
+    int steal = (int)p->params[p->d->voice_np + BK_POLY_STEAL];
+    int held = 0;
+    for (int s = 0; s < p->num_slots; s++) held += p->slots[s].state == SLOT_HELD;
+    while (held > p->limit) {
+        int s = victim(p, steal, 1);
+        if (s < 0) break;
+        slot_release(p, s);
+        held--;
     }
-    return best;
 }
 
 /* ── Mono ─────────────────────────────────────────────────────────── */
@@ -390,10 +447,6 @@ static void mono_update(poly_inst *p) {
     p->mono_key = target;
 }
 
-static int is_mono(const poly_inst *p) {
-    return (int)p->params[p->d->voice_np + BK_POLY_MODE] != BK_POLY_MODE_POLY;
-}
-
 /* ── Class hooks ──────────────────────────────────────────────────── */
 
 /* Regroup voices after voices/unison/mode change: release everything
@@ -404,7 +457,8 @@ static void regroup(poly_inst *p) {
     int unison = (int)p->params[p->d->voice_np + BK_POLY_UNISON];
     if (unison > voices) unison = voices;
     p->unison = unison;
-    p->num_slots = is_mono(p) ? 1 : voices / unison;
+    p->num_slots = is_mono(p) ? 1 : p->d->max_voices / unison;
+    p->limit = is_mono(p) ? 1 : voices / unison;
     for (int s = 0; s < p->d->max_voices; s++) {
         p->slots[s].state = SLOT_RELEASED;
         p->slots[s].chord = 0;
@@ -484,8 +538,11 @@ static void p_set_param(void *u, int param, float value) {
         return;
     }
     switch (param - d->voice_np) {
-    case BK_POLY_VOICES: case BK_POLY_UNISON: case BK_POLY_MODE:
+    case BK_POLY_UNISON: case BK_POLY_MODE:
         regroup(p);
+        break;
+    case BK_POLY_VOICES:
+        apply_limit(p);
         break;
     case BK_POLY_PRIORITY:
         if (is_mono(p)) mono_update(p);
@@ -520,8 +577,9 @@ static void p_note_on(void *u, float hz, float vel) {
         mono_update(p);
         return;
     }
-    int s = pick_slot(p, hz);
-    if (s >= 0) slot_start(p, s, hz, vel, 0);
+    int stolen;
+    int s = pick_slot(p, hz, &stolen);
+    if (s >= 0) slot_start(p, s, hz, vel, stolen && steal_glide(p));
 }
 
 static void p_note_off(void *u, float hz) {
@@ -646,7 +704,7 @@ void bk_poly_set_voices(void *poly, const float *freqs, int n, float velocity) {
     poly_inst *p = (poly_inst *)poly;
     if (!p || is_mono(p) || n < 0 || (n > 0 && !freqs)) return;
     for (int s = 0; s < p->num_slots; s++) {
-        float f = s < n ? freqs[s] : 0.0f;
+        float f = (s < n && s < p->limit) ? freqs[s] : 0.0f;
         slot_t *sl = &p->slots[s];
         if (!(f > 0.0f)) {
             if (sl->state == SLOT_HELD) slot_release(p, s);
@@ -719,12 +777,13 @@ void bk_poly_set_chord(void *poly, const float *freqs, int n, float velocity) {
         if (!used_old[i]) slot_release(p, old[i]);
     for (int j = 0; j < n; j++) {
         if (used_new[j] || !(freqs[j] > 0.0f)) continue;
-        int s = pick_slot(p, freqs[j]);
+        int stolen;
+        int s = pick_slot(p, freqs[j], &stolen);
         /* never steal a slot this chord just placed */
         int clash = 0;
         for (int m = 0; m < nm; m++) if (moved[m] == s) clash = 1;
         if (s < 0 || clash) continue;
-        slot_start(p, s, freqs[j], velocity, 0);
+        slot_start(p, s, freqs[j], velocity, stolen && steal_glide(p));
         p->slots[s].chord = 1;
         moved[nm++] = s;
     }

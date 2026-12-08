@@ -32,9 +32,17 @@
  * poly mode each note takes `unison` voices (a "slot"). A new note goes,
  * in order of preference, to: the slot already playing that frequency
  * (retriggered), a free slot (round robin; its voices are reset first,
- * so nothing glides in from an old note), or a stolen slot chosen by
- * `steal`. A stolen voice is retriggered (note_off then note_on), so
- * voices whose envelopes restart from their current level do not click.
+ * so nothing glides in from an old note) while fewer than `voices` are
+ * in use, or a stolen slot chosen by `steal`. A stolen voice is
+ * retriggered (note_off then note_on), so voices whose envelopes restart
+ * from their current level do not click; with `steal_glide` a stolen
+ * held voice instead slides to the new note (note_on new, then note_off
+ * old), so gliding voices smear one chord into the next.
+ *
+ * `voices` can change while playing: lowering it releases the excess
+ * held notes, chosen by `steal` (with steal none: the newest), and lets
+ * their tails ring; raising it frees voices for new notes. Changing
+ * `unison` or `mode` releases every note and regroups the voices.
  *
  * Mono and legato modes play one slot. Held notes are kept on a stack;
  * `priority` picks which one sounds (last, lowest or highest), and
@@ -107,7 +115,7 @@ extern "C" {
 #define BK_POLY_MAX_HELD 32
 
 typedef enum bk_poly_param {
-    BK_POLY_VOICES = 0,     /* int, 1 .. max voices, default max: voices in use */
+    BK_POLY_VOICES = 0,     /* int, 1 .. max voices, default max: voices that may sound */
     BK_POLY_MODE,           /* enum bk_poly_mode, default poly */
     BK_POLY_PRIORITY,       /* enum bk_poly_priority, default last (mono/legato) */
     BK_POLY_STEAL,          /* enum bk_poly_steal, default released first */
@@ -116,6 +124,7 @@ typedef enum bk_poly_param {
     BK_POLY_UNISON_SPREAD,  /* 0 .. 1, default 0.5: stereo spread of unison voices */
     BK_POLY_PAN_MODE,       /* enum bk_poly_pan, default centre: where each note sits */
     BK_POLY_PAN_AMOUNT,     /* 0 .. 1, default 0.5: width of the note placement */
+    BK_POLY_STEAL_GLIDE,    /* bool, default 0: stolen voices slide to the new note */
     BK_POLY_NUM_PARAMS
 } bk_poly_param;
 
@@ -143,7 +152,10 @@ typedef enum bk_poly_steal {
     BK_POLY_STEAL_RELEASED = 0,  /* oldest released note, else oldest held */
     BK_POLY_STEAL_OLDEST,        /* oldest note, held or not */
     BK_POLY_STEAL_QUIETEST,      /* lowest recent output level */
-    BK_POLY_STEAL_NONE           /* drop new notes when all voices are busy */
+    BK_POLY_STEAL_NONE,          /* drop new notes when all voices are busy */
+    BK_POLY_STEAL_NEWEST,        /* the latest note: earlier notes hold like a drone */
+    BK_POLY_STEAL_HIGHEST,       /* the highest note: the bass is safe */
+    BK_POLY_STEAL_LOWEST         /* the lowest note: the top line is safe */
 } bk_poly_steal;
 
 /* Build a polyphonic class from `voice` (which must have note_on and
