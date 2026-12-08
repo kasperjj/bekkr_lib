@@ -85,6 +85,7 @@ static const bk_unit_class *const k_units[] = {
     &bk_stutter_class,
     &bk_tape_loop_class,
     &bk_multiband_imager_class,
+    &bk_pan_class,
     &bk_spectral_drift_class,
     &bk_stereo_spread_class,
     &bk_stereo_width_class,
@@ -105,6 +106,7 @@ static const bk_unit_class *const k_units[] = {
     &bk_slew_class,
     &bk_step_sequencer_class,
     &bk_tides_class,
+    &bk_gain_class,
     &bk_trim_class,
 };
 

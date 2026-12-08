@@ -2,7 +2,10 @@
  * Renders a I–vi–IV–V progression in C major on the chord pad and writes
  * it to a 16-bit stereo WAV file:
  *
- *   chord follower → pad (bk_poly of pad voices) → effects patch (plate)
+ *   chord follower → [ pad (bk_poly of pad voices) → plate ] → out
+ *
+ * The bracket is one bk_patch; the follower drives the pad node inside
+ * it, found with bk_patch_node.
  *
  * The pad follows the harmony with smooth voice leading: common tones
  * hold, the other voices glide to their new notes. The shape slowly
@@ -48,26 +51,33 @@ static void put_sample(FILE *f, float x) {
     put_u16(f, (unsigned)(s & 0xFFFF));
 }
 
-/* Effects after the poly, built as a patch: stereo in → plate → out. */
-static const bk_unit_class *build_effects(void) {
-    bk_patch_builder *b = bk_patch_builder_new("pad_fx", "Pad Effects");
-    int in_l = bk_patch_add_input(b, "in_left", "In L");
-    int in_r = bk_patch_add_input(b, "in_right", "In R");
+/* One patch holds the whole instrument: pad poly → plate → stereo out.
+ * The pad's shape is exposed so it can be morphed from outside; the
+ * chord follower reaches the pad node itself through bk_patch_node. */
+static const bk_unit_class *build_instrument(const bk_unit_class *pad, int *pad_node) {
+    bk_patch_builder *b = bk_patch_builder_new("chord_pad", "Chord Pad");
     int out_l = bk_patch_add_output(b, "out_left", "Out L");
     int out_r = bk_patch_add_output(b, "out_right", "Out R");
+    int poly = bk_patch_add(b, pad, "pad");
     int plate = bk_patch_add(b, &bk_plate_class, "plate");
+    bk_patch_set(b, poly, BK_PAD_GLIDE, 0.12f);     /* slow, audible slides */
+    bk_patch_set(b, poly, BK_PAD_DETUNE, 15.0f);
+    bk_patch_set(b, poly, BK_PAD_ATTACK, 0.6f);
+    bk_patch_set(b, poly, BK_PAD_RELEASE, 2.0f);
     bk_patch_set(b, plate, BK_PLATE_DECAY, 0.8f);
     bk_patch_set(b, plate, BK_PLATE_MIX, 0.35f);
-    bk_patch_connect(b, BK_PATCH_IO, in_l, plate, 0);
-    bk_patch_connect(b, BK_PATCH_IO, in_r, plate, 1);
+    bk_patch_connect(b, poly, 0, plate, 0);
+    bk_patch_connect(b, poly, 1, plate, 1);
     bk_patch_connect(b, plate, 0, BK_PATCH_IO, out_l);
     bk_patch_connect(b, plate, 1, BK_PATCH_IO, out_r);
-    const bk_unit_class *fx = bk_patch_build(b);
-    if (!fx) {
-        fprintf(stderr, "effects patch: %s\n", bk_patch_error(b));
+    bk_patch_expose(b, "shape", "Shape", poly, BK_PAD_SHAPE);   /* param 0 */
+    const bk_unit_class *cls = bk_patch_build(b);
+    if (!cls) {
+        fprintf(stderr, "chord_pad patch: %s\n", bk_patch_error(b));
         bk_patch_builder_free(b);
     }
-    return fx;
+    *pad_node = poly;
+    return cls;
 }
 
 int main(int argc, char **argv) {
@@ -80,16 +90,14 @@ int main(int argc, char **argv) {
     const int frames = bars * bar_frames + tail_frames;
 
     const bk_unit_class *pad = bk_pad_build();
-    const bk_unit_class *fx = build_effects();
-    if (!pad || !fx) return 1;
-    void *p = bk_unit_new(pad, SR);
-    void *e = bk_unit_new(fx, SR);
-    if (!p || !e) return 1;
-
-    pad->set_param(p, BK_PAD_GLIDE, 0.12f);     /* slow, audible slides */
-    pad->set_param(p, BK_PAD_DETUNE, 15.0f);
-    pad->set_param(p, BK_PAD_ATTACK, 0.6f);
-    pad->set_param(p, BK_PAD_RELEASE, 2.0f);
+    if (!pad) return 1;
+    int pad_node = -1;
+    const bk_unit_class *inst = build_instrument(pad, &pad_node);
+    if (!inst) return 1;
+    void *u = bk_unit_new(inst, SR);
+    if (!u) return 1;
+    void *p = bk_patch_node(inst, u, pad_node);   /* the live bk_poly */
+    if (!p) return 1;
 
     FILE *f = fopen(path, "wb");
     if (!f) { perror(path); return 1; }
@@ -98,7 +106,7 @@ int main(int argc, char **argv) {
     bk_chord_follower follow;
     bk_chord_follower_init(&follow);
 
-    float pl[BLOCK], pr[BLOCK], ol[BLOCK], or_[BLOCK];
+    float ol[BLOCK], or_[BLOCK], peak = 0.0f;
     for (int pos = 0; pos < frames; pos += BLOCK) {
         int n = frames - pos < BLOCK ? frames - pos : BLOCK;
         /* Chord changes on bar lines (BLOCK divides the bar closely
@@ -117,21 +125,20 @@ int main(int argc, char **argv) {
         }
         /* Morph saw (2) → triangle (1) over the progression. */
         float t = fminf(1.0f, (float)pos / (float)(bars * bar_frames));
-        pad->set_param(p, BK_PAD_SHAPE, 2.0f - t);
+        inst->set_param(u, 0, 2.0f - t);
 
-        pad->process(p, NULL, (float *[]){ pl, pr }, n);
-        fx->process(e, (const float *[]){ pl, pr }, (float *[]){ ol, or_ }, n);
+        inst->process(u, NULL, (float *[]){ ol, or_ }, n);
         for (int i = 0; i < n; i++) {
+            peak = fmaxf(peak, fmaxf(fabsf(ol[i]), fabsf(or_[i])));
             put_sample(f, ol[i]);
             put_sample(f, or_[i]);
         }
     }
     fclose(f);
 
-    bk_unit_free(e);
-    bk_unit_free(p);
-    bk_patch_class_free(fx);
+    bk_unit_free(u);
+    bk_patch_class_free(inst);
     bk_chord_instrument_free(pad);
-    printf("wrote %s\n", path);
+    printf("wrote %s (peak %.2f)\n", path, peak);
     return 0;
 }

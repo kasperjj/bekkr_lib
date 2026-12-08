@@ -5,8 +5,16 @@
  *
  * Param mapping from the original knobs: color 0/1/2 as before; level
  * l (0..100) → l / 100. White noise comes from the shared xorshift
- * generator (dsp_rng.h), uniform in [-1, 1). The final 0.3 is kept: it is what balances the
- * three colors (brown alone would otherwise peak well past ±1).
+ * generator (dsp_rng.h), uniform in [-1, 1).
+ *
+ * Output levels: the original scaled every color by 0.3, so white only
+ * reached ±0.3 while brown peaked past ±2. Here white is full scale
+ * (±level). Pink and brown are Gaussian-like with a crest factor near 5
+ * (uniform white's is 1.7), so matching white's RMS would put their
+ * peaks past ±2; instead both are scaled to the same RMS, about
+ * 0.19 · level, which keeps their peaks near ±level (measured over
+ * minutes at 22.05 .. 192 kHz). Relative to the original output that is
+ * white × 3.33, pink × 1.47, brown × 0.32.
  *
  * Sample-rate scaling: each leaky integrator's pole p (tuned at
  * 44.1 kHz) becomes p^(44100/sr), keeping its corner frequency, and its
@@ -24,7 +32,9 @@ static const double k_pink_gain[3] = { 0.0990460, 0.2965164, 1.0526913 };
 #define PINK_DIRECT 0.1848
 #define BROWN_POLE  0.999
 #define BROWN_GAIN  0.05
-#define OUTPUT_GAIN 0.3
+/* Output scaling per color (see the top comment). */
+#define PINK_OUT    0.11
+#define BROWN_OUT   0.29
 
 static const char *const k_colors[] = { "white", "pink", "brown" };
 
@@ -34,7 +44,8 @@ static const bk_param_info k_params[BK_NOISE_NUM_PARAMS] = {
       "rumble, -6 dB/octave).",
       BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 2.0f, 1.0f, 3, k_colors },
     { "level", "Level", "",
-      "Output level.",
+      "Output level: white peaks at exactly ±level; pink and brown sit at "
+      "equal loudness with peaks near ±level.",
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.5f, 0, NULL },
 };
 
@@ -88,17 +99,17 @@ float bk_noise_tick(bk_noise *n) {
     case BK_NOISE_PINK:
         for (int k = 0; k < 3; k++)
             n->pink[k] = n->pink_pole[k] * n->pink[k] + w * n->pink_gain[k];
-        out = (n->pink[0] + n->pink[1] + n->pink[2] + w * PINK_DIRECT) * 0.25;
+        out = (n->pink[0] + n->pink[1] + n->pink[2] + w * PINK_DIRECT) * PINK_OUT;
         break;
     case BK_NOISE_BROWN:
         n->brown = n->brown * n->brown_pole + w * n->brown_gain;
-        out = n->brown * 3.0;
+        out = n->brown * BROWN_OUT;
         break;
     default:
         out = w;
         break;
     }
-    return (float)(out * (double)n->params[BK_NOISE_LEVEL] * OUTPUT_GAIN);
+    return (float)(out * (double)n->params[BK_NOISE_LEVEL]);
 }
 
 void bk_noise_process(bk_noise *n, float *out, int frames) {

@@ -111,12 +111,12 @@ const bk_unit_class *bk_noise_chord_voice_build(void) {
     int noise = bk_patch_add(b, &bk_noise_class, "noise");
     int res = bk_patch_add(b, &bk_resonator_class, "resonator");
     bk_patch_set(b, noise, BK_NOISE_COLOR, (float)BK_NOISE_WHITE);
-    bk_patch_set(b, noise, BK_NOISE_LEVEL, 1.0f);
+    bk_patch_set(b, noise, BK_NOISE_LEVEL, 0.3f);
     bk_patch_set(b, res, BK_RESONATOR_Q, 8.0f);
     bk_patch_set(b, res, BK_RESONATOR_GLIDE, DEFAULT_GLIDE);
     bk_patch_connect(b, noise, 0, res, 0);
-    /* bk_noise's white is ±0.3 (its fixed output gain), the original's
-     * ±1: full level gives the original's 0.3 per voice. */
+    /* bk_noise's white is ±level, like the original's ±1 times its
+     * 0.3 per-voice level: level 0.3 gives the original's 0.3 per voice. */
     tail_nodes t = add_tail(b, res, 1.0f, 0.05f, 0.5f);
     bk_patch_expose(b, "q", "Q", res, BK_RESONATOR_Q);
     bk_patch_expose(b, "glide", "Glide", res, BK_RESONATOR_GLIDE);

@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "internal.h"
+#include "dsp_rng.h"
 #include "bekkr/poly.h"
 
 #define CHUNK 64
@@ -25,6 +26,10 @@ typedef struct poly_def {
     int max_voices;
     int voice_np;               /* voice params; poly params follow */
     int stereo_voice;
+    int self_pan;               /* voice takes voice_pan: mix unpanned */
+    int sig_of_input[8];        /* per voice input: SIG_* or -1 (a poly input) */
+    int poly_input_of[8];       /* per voice input: index of the poly input */
+    bk_port_info inputs[8];     /* the poly's own inputs */
     char *id, *name, *description;
     bk_param_info *params;
 } poly_def;
@@ -32,6 +37,7 @@ typedef struct poly_def {
 static const char *const k_modes[] = { "Poly", "Mono", "Legato" };
 static const char *const k_prios[] = { "Last", "Lowest", "Highest" };
 static const char *const k_steal[] = { "Released first", "Oldest", "Quietest", "None" };
+static const char *const k_pans[] = { "Centre", "Alternate", "Spread", "Random", "Pitch" };
 
 static const bk_param_info k_poly_params[BK_POLY_NUM_PARAMS] = {
     { "poly_voices", "Voices", "",
@@ -56,7 +62,47 @@ static const bk_param_info k_poly_params[BK_POLY_NUM_PARAMS] = {
     { "poly_unison_spread", "Unison Spread", "",
       "Stereo width of the unison voices, from centred to hard left and right.",
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.5f, 0, NULL },
+    { "poly_pan_mode", "Pan Mode", "",
+      "Where each new note sits in the stereo field: centred, alternating left and "
+      "right, at its voice's fixed place, at random, or by pitch (low left, high right).",
+      BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 4.0f, 0.0f, 5, k_pans },
+    { "poly_pan_amount", "Pan Amount", "",
+      "How wide the note placement goes, from centred to hard left and right.",
+      BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.5f, 0, NULL },
 };
+
+/* Per-voice signals. */
+enum { SIG_PITCH = 0, SIG_PAN, SIG_RANDOM, SIG_VELOCITY, SIG_GATE, NUM_SIGS };
+
+const bk_port_info bk_voice_pitch_port = { "voice_pitch", "Voice Pitch", "oct",
+    "The voice's pitch in octaves from C4 (261.63 Hz), for key tracking.",
+    BK_PORT_CONTROL, -5.0f, 5.0f };
+const bk_port_info bk_voice_pan_port = { "voice_pan", "Voice Pan", "",
+    "The voice's place in the stereo field, -1 left .. 1 right.",
+    BK_PORT_CONTROL, -1.0f, 1.0f };
+const bk_port_info bk_voice_random_port = { "voice_random", "Voice Random", "",
+    "A random value drawn per note and voice.", BK_PORT_CONTROL, -1.0f, 1.0f };
+const bk_port_info bk_voice_velocity_port = { "voice_velocity", "Voice Velocity", "",
+    "The note's velocity.", BK_PORT_CONTROL, 0.0f, 1.0f };
+const bk_port_info bk_voice_gate_port = { "voice_gate", "Voice Gate", "",
+    "1 while the note is held, 0 after its note_off.", BK_PORT_CONTROL, 0.0f, 1.0f };
+
+static const bk_port_info *const k_sig_ports[NUM_SIGS] = {
+    &bk_voice_pitch_port, &bk_voice_pan_port, &bk_voice_random_port,
+    &bk_voice_velocity_port, &bk_voice_gate_port,
+};
+
+#define C4_HZ 261.6255653f
+
+float bk_voice_pitch_depth(const bk_param_info *info, float amount) {
+    if (!info || !(info->max > info->min)) return 0.0f;
+    float ext = bk_voice_pitch_port.max;   /* signal ±5 octaves ↦ ±1 */
+    if (info->curve == BK_CURVE_LOG && info->max > 0.0f) {
+        double lo = info->min > info->max * 1e-4f ? info->min : info->max * 1e-4f;
+        return (float)(amount * ext / log2((double)info->max / lo));
+    }
+    return amount * ext / (info->max - info->min);
+}
 
 static const bk_port_info k_out_lr[2] = {
     { "out_left",  "Out L", "", "Left output: all voices mixed.",  BK_PORT_AUDIO, -1.0f, 1.0f },
@@ -73,6 +119,7 @@ typedef struct {
     float  velocity;
     uint32_t age;       /* note counter at start: smaller is older */
     int    chord;       /* set by bk_poly_set_chord */
+    float  pan;         /* the note's place, -1 .. 1 */
 } slot_t;
 
 typedef struct {
@@ -81,6 +128,7 @@ typedef struct {
     float  level;       /* recent output level */
     int    running;     /* needs processing */
     int    held;
+    float  sig[NUM_SIGS];
 } voice_t;
 
 typedef struct { float key, velocity; } held_t;
@@ -92,6 +140,10 @@ typedef struct {
     voice_t *voices;
     void   **states;
     float   *tmp;               /* voice outputs, num_outputs × CHUNK */
+    float   *sigbuf;            /* voice signal inputs, num_inputs × CHUNK */
+    float   *zeros;             /* CHUNK zeros for absent inputs */
+    uint32_t seed, rng;
+    uint32_t pan_count;
     held_t   held[BK_POLY_MAX_HELD];
     int      num_held;
     float    mono_key;          /* sounding mono note, 0 if none */
@@ -108,7 +160,7 @@ static const poly_def *def_of(const bk_unit_class *cls) { return (const poly_def
 
 static size_t layout(const poly_def *d, float sr, size_t *off_state, size_t *off_mem, size_t *mem_size,
                      size_t *off_params, size_t *off_slots, size_t *off_voices, size_t *off_ptrs,
-                     size_t *off_tmp) {
+                     size_t *off_tmp, size_t *off_sig) {
     const bk_unit_class *v = d->voice;
     int n = d->max_voices;
     size_t at = 0;
@@ -117,7 +169,8 @@ static size_t layout(const poly_def *d, float sr, size_t *off_state, size_t *off
     size_t c = at; at = ALIGN16(at + (size_t)n * sizeof(voice_t));
     size_t e = at; at = ALIGN16(at + (size_t)n * sizeof(void *));
     size_t t = at; at = ALIGN16(at + (size_t)(v->num_outputs ? v->num_outputs : 1) * CHUNK * sizeof(float));
-    if (off_params) { *off_params = a; *off_slots = b; *off_voices = c; *off_ptrs = e; *off_tmp = t; }
+    size_t g = at; at = ALIGN16(at + (size_t)(v->num_inputs + 1) * CHUNK * sizeof(float));
+    if (off_params) { *off_params = a; *off_slots = b; *off_voices = c; *off_ptrs = e; *off_tmp = t; *off_sig = g; }
     size_t m = v->memory_size ? v->memory_size(v, sr) : 0;
     if (mem_size) *mem_size = m;
     for (int k = 0; k < n; k++) {
@@ -131,24 +184,37 @@ static size_t layout(const poly_def *d, float sr, size_t *off_state, size_t *off
 
 static size_t p_memory_size(const bk_unit_class *cls, float sr) {
     if (!cls || !(sr > 0.0f)) return 0;
-    return layout(def_of(cls), sr, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+    return layout(def_of(cls), sr, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 }
 
 /* ── Voices ───────────────────────────────────────────────────────── */
 
+static float pitch_signal(float f) {
+    float o = log2f(f / C4_HZ);
+    return o < -5.0f ? -5.0f : (o > 5.0f ? 5.0f : o);
+}
+
 static void voice_on(poly_inst *p, int k, float freq, float vel) {
     const bk_unit_class *v = p->d->voice;
+    voice_t *vc = &p->voices[k];
+    vc->sig[SIG_PITCH] = pitch_signal(freq);
+    vc->sig[SIG_RANDOM] = (float)dsp_rng_bipolar(&p->rng);
+    vc->sig[SIG_VELOCITY] = vel < 0.0f ? 0.0f : (vel > 1.0f ? 1.0f : vel);
+    vc->sig[SIG_GATE] = 1.0f;
     v->note_on(p->states[k], freq, vel);
-    p->voices[k].freq = freq;
-    p->voices[k].running = 1;
-    p->voices[k].held = 1;
+    vc->freq = freq;
+    vc->running = 1;
+    vc->held = 1;
 }
 
 static void voice_off(poly_inst *p, int k) {
     const bk_unit_class *v = p->d->voice;
-    if (!p->voices[k].held) return;
-    if (v->note_off) v->note_off(p->states[k], p->voices[k].freq);
-    p->voices[k].held = 0;
+    voice_t *vc = &p->voices[k];
+    if (!vc->held) return;
+    if (v->note_off) v->note_off(p->states[k], vc->freq);
+    vc->held = 0;
+    vc->sig[SIG_GATE] = 0.0f;
+    if (!v->active) vc->running = 0;   /* nothing tells us it is still sounding */
 }
 
 /* Detune and pan of unison voice u of n. */
@@ -159,33 +225,68 @@ static void unison_shape(const poly_inst *p, int u, int n, float *cents, float *
     *pan = p->params[p->d->voice_np + BK_POLY_UNISON_SPREAD] * x;
 }
 
-static void set_pan(voice_t *v, float pan) {
-    v->gain_l = pan > 0.0f ? 1.0f - pan : 1.0f;
-    v->gain_r = pan < 0.0f ? 1.0f + pan : 1.0f;
+static void set_pan(const poly_def *d, voice_t *v, float pan) {
+    pan = pan < -1.0f ? -1.0f : (pan > 1.0f ? 1.0f : pan);
+    v->sig[SIG_PAN] = pan;
+    if (d->self_pan) {
+        v->gain_l = v->gain_r = 1.0f;
+    } else if (d->stereo_voice) {            /* balance */
+        v->gain_l = pan > 0.0f ? 1.0f - pan : 1.0f;
+        v->gain_r = pan < 0.0f ? 1.0f + pan : 1.0f;
+    } else {                                 /* constant power */
+        float th = (pan + 1.0f) * (float)(BK_PI / 4.0);
+        v->gain_l = cosf(th);
+        v->gain_r = sinf(th);
+    }
+}
+
+/* The place of a new note in slot s. */
+static float note_pan(poly_inst *p, int s, float key) {
+    const float *pp = p->params + p->d->voice_np;
+    float amount = pp[BK_POLY_PAN_AMOUNT];
+    switch ((int)pp[BK_POLY_PAN_MODE]) {
+    case BK_POLY_PAN_ALTERNATE:
+        return (p->pan_count++ & 1u) ? amount : -amount;
+    case BK_POLY_PAN_SPREAD:
+        return p->num_slots > 1 ? amount * (2.0f * (float)s / (float)(p->num_slots - 1) - 1.0f) : 0.0f;
+    case BK_POLY_PAN_RANDOM:
+        return amount * (float)dsp_rng_bipolar(&p->rng);
+    case BK_POLY_PAN_PITCH: {
+        float x = log2f(key / C4_HZ) / 3.0f;
+        return amount * (x < -1.0f ? -1.0f : (x > 1.0f ? 1.0f : x));
+    }
+    default:
+        return 0.0f;
+    }
 }
 
 /* Start `key` on every voice of slot s. `legato_from` > 0 means move
  * from that note: note_on new first, then note_off old. */
 static void slot_start(poly_inst *p, int s, float key, float vel, int legato) {
     int n = p->unison;
+    slot_t *sl = &p->slots[s];
+    /* A legato move keeps its place, except when placing by pitch. */
+    int keep = legato && sl->state == SLOT_HELD &&
+               (int)p->params[p->d->voice_np + BK_POLY_PAN_MODE] != BK_POLY_PAN_PITCH;
+    if (!keep) sl->pan = note_pan(p, s, key);
     for (int u = 0; u < n; u++) {
         int k = s * n + u;
-        float cents, pan;
-        unison_shape(p, u, n, &cents, &pan);
+        float cents, spread;
+        unison_shape(p, u, n, &cents, &spread);
         float f = key * powf(2.0f, cents / 1200.0f);
-        set_pan(&p->voices[k], pan);
+        set_pan(p->d, &p->voices[k], sl->pan + spread);
         if (legato && p->voices[k].held) {
             float old = p->voices[k].freq;
             p->d->voice->note_on(p->states[k], f, vel);
             if (old != f && p->d->voice->note_off) p->d->voice->note_off(p->states[k], old);
             p->voices[k].freq = f;
             p->voices[k].running = 1;
+            p->voices[k].sig[SIG_PITCH] = pitch_signal(f);
         } else {
             voice_off(p, k);
             voice_on(p, k, f, vel);
         }
     }
-    slot_t *sl = &p->slots[s];
     sl->state = SLOT_HELD;
     sl->key = key;
     sl->velocity = vel;
@@ -323,11 +424,14 @@ static void p_reset(void *u) {
         v->running = v->held = 0;
         v->level = 0.0f;
         v->freq = 0.0f;
-        set_pan(v, 0.0f);
+        memset(v->sig, 0, sizeof(v->sig));
+        set_pan(d, v, 0.0f);
     }
     regroup(p);
     for (int s = 0; s < d->max_voices; s++) p->slots[s].state = SLOT_FREE;
     p->counter = 0;
+    p->pan_count = 0;
+    p->rng = p->seed;
 }
 
 static bk_status p_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
@@ -336,8 +440,8 @@ static bk_status p_init(const bk_unit_class *cls, void *u, float sr, void *mem, 
     if (!mem) return BK_ERR_ARGUMENT;
     size_t need = p_memory_size(cls, sr);
     if (size < need) return BK_ERR_MEMORY_SIZE;
-    size_t st[BK_POLY_MAX_VOICES], mo[BK_POLY_MAX_VOICES], msize, op, os, ov, optr, ot;
-    layout(d, sr, st, mo, &msize, &op, &os, &ov, &optr, &ot);
+    size_t st[BK_POLY_MAX_VOICES], mo[BK_POLY_MAX_VOICES], msize, op, os, ov, optr, ot, og;
+    layout(d, sr, st, mo, &msize, &op, &os, &ov, &optr, &ot, &og);
 
     unsigned char *m = (unsigned char *)mem;
     poly_inst *p = (poly_inst *)u;
@@ -349,6 +453,10 @@ static bk_status p_init(const bk_unit_class *cls, void *u, float sr, void *mem, 
     p->voices = (voice_t *)(m + ov);
     p->states = (void **)(m + optr);
     p->tmp = (float *)(m + ot);
+    p->sigbuf = (float *)(m + og);
+    p->zeros = p->sigbuf + (size_t)d->voice->num_inputs * CHUNK;
+    memset(p->zeros, 0, CHUNK * sizeof(float));
+    p->seed = dsp_rng_seed(0);
     p->level_coef = exp(-(double)CHUNK / (LEVEL_TAU * sr));
     for (int i = 0; i < cls->num_params; i++) p->params[i] = cls->params[i].def;
     memset(p->slots, 0, (size_t)d->max_voices * sizeof(slot_t));
@@ -439,6 +547,8 @@ static int p_active(const void *u) {
 static void p_seed(void *u, uint32_t seed) {
     poly_inst *p = (poly_inst *)u;
     const bk_unit_class *v = p->d->voice;
+    p->seed = p->rng = dsp_rng_seed(seed);
+    if (!v->seed) return;
     for (int k = 0; k < p->d->max_voices; k++) {
         uint32_t s = seed ? seed * 0x9E3779B1u + (uint32_t)k * 0x85EBCA6Bu + 1u
                           : 0x6C8E9CF5u * (uint32_t)(k + 1);
@@ -456,16 +566,26 @@ static void p_process(void *u, const float *const *in, float *const *out, int fr
     float *vo[8];
     for (int c = 0; c < nout && c < 8; c++) vo[c] = p->tmp + (size_t)c * CHUNK;
     const float *vin[8];
+    const int nin = v->num_inputs < 8 ? v->num_inputs : 8;
 
     for (int pos = 0; pos < frames; pos += CHUNK) {
         int n = frames - pos < CHUNK ? frames - pos : CHUNK;
         float *ol = out[0] + pos, *or_ = out[1] + pos;
         memset(ol, 0, (size_t)n * sizeof(float));
         memset(or_, 0, (size_t)n * sizeof(float));
-        for (int c = 0; c < v->num_inputs && c < 8; c++) vin[c] = in ? in[c] + pos : NULL;
+        for (int c = 0; c < nin; c++)
+            if (d->sig_of_input[c] < 0)
+                vin[c] = in ? in[d->poly_input_of[c]] + pos : p->zeros;
         for (int k = 0; k < d->max_voices; k++) {
             voice_t *vc = &p->voices[k];
             if (!vc->running) continue;
+            for (int c = 0; c < nin; c++) {
+                int sg = d->sig_of_input[c];
+                if (sg < 0) continue;
+                float *b = p->sigbuf + (size_t)c * CHUNK, val = vc->sig[sg];
+                for (int i = 0; i < n; i++) b[i] = val;
+                vin[c] = b;
+            }
             v->process(p->states[k], v->num_inputs ? vin : NULL, vo, n);
             float gl = vc->gain_l * norm, gr = vc->gain_r * norm, peak = 0.0f;
             if (d->stereo_voice) {
@@ -520,6 +640,31 @@ void bk_poly_all_notes_off(void *poly) {
     for (int k = 0; k < p->d->max_voices; k++) voice_off(p, k);
     p->num_held = 0;
     p->mono_key = 0.0f;
+}
+
+void bk_poly_set_voices(void *poly, const float *freqs, int n, float velocity) {
+    poly_inst *p = (poly_inst *)poly;
+    if (!p || is_mono(p) || n < 0 || (n > 0 && !freqs)) return;
+    for (int s = 0; s < p->num_slots; s++) {
+        float f = s < n ? freqs[s] : 0.0f;
+        slot_t *sl = &p->slots[s];
+        if (!(f > 0.0f)) {
+            if (sl->state == SLOT_HELD) slot_release(p, s);
+            continue;
+        }
+        if (sl->state == SLOT_HELD) {
+            if (sl->key != f) slot_start(p, s, f, velocity, 1);
+        } else {
+            if (slot_idle(p, s))
+                for (int u = 0; u < p->unison; u++) {
+                    int k = s * p->unison + u;
+                    if (p->d->voice->reset) p->d->voice->reset(p->states[k]);
+                    p->voices[k].level = 0.0f;
+                }
+            slot_start(p, s, f, velocity, 0);
+        }
+        sl->chord = 0;
+    }
 }
 
 static float pitch_dist(float a, float b) { return fabsf(logf(a / b)); }
@@ -620,6 +765,19 @@ const bk_unit_class *bk_poly_build(const bk_unit_class *voice, int max_voices,
     d->voice_np = voice->num_params;
     const bk_port_info *o1 = voice->num_outputs >= 2 ? bk_unit_output(voice, 1) : NULL;
     d->stereo_voice = o1 && o1->kind == BK_PORT_AUDIO;
+    int nin = 0;
+    for (int c = 0; c < voice->num_inputs; c++) {
+        const bk_port_info *ip = bk_unit_input(voice, c);
+        d->sig_of_input[c] = -1;
+        for (int sg = 0; sg < NUM_SIGS; sg++)
+            if (ip->kind == BK_PORT_CONTROL && strcmp(ip->id, k_sig_ports[sg]->id) == 0)
+                d->sig_of_input[c] = sg;
+        if (d->sig_of_input[c] == SIG_PAN) d->self_pan = 1;
+        if (d->sig_of_input[c] < 0) {
+            d->poly_input_of[c] = nin;
+            d->inputs[nin++] = *ip;
+        }
+    }
     d->id = dup_str(id ? id : "poly");
     d->name = dup_str(name ? name : "Poly");
     const char *fmt = "Polyphonic ";
@@ -643,9 +801,9 @@ const bk_unit_class *bk_poly_build(const bk_unit_class *voice, int max_voices,
     c->category = voice->category;
     c->description = d->description;
     c->references = NULL;
-    c->num_inputs = voice->num_inputs;
+    c->num_inputs = nin;
     c->num_outputs = 2;
-    c->inputs = voice->num_inputs ? voice->inputs : NULL;
+    c->inputs = nin ? d->inputs : NULL;
     c->outputs = k_out_lr;
     c->num_params = voice->num_params + BK_POLY_NUM_PARAMS;
     c->params = d->params;
@@ -660,6 +818,6 @@ const bk_unit_class *bk_poly_build(const bk_unit_class *voice, int max_voices,
     c->note_on = p_note_on;
     c->note_off = p_note_off;
     c->active = voice->active ? p_active : NULL;
-    c->seed = voice->seed ? p_seed : NULL;
+    c->seed = p_seed;
     return c;
 }

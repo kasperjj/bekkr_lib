@@ -35,6 +35,7 @@ typedef struct {
 typedef struct { int src, src_out, dst, dst_in; } b_wire;
 typedef struct { int src, src_out, dst, param; float depth; } b_mod;
 typedef struct { char *id, *name; int node, param; } b_expose;
+typedef struct { int exposed, node, param; float from, to; } b_map;
 typedef struct { bk_port_info info; } b_port;
 
 struct bk_patch_builder {
@@ -43,6 +44,7 @@ struct bk_patch_builder {
     b_wire   *wires;   int num_wires, cap_wires;
     b_mod    *mods;    int num_mods, cap_mods;
     b_expose *exposed; int num_exposed, cap_exposed;
+    b_map    *maps;    int num_maps, cap_maps;
     b_port   *ports[2]; int num_ports[2], cap_ports[2];   /* [0] inputs, [1] outputs */
     char error[160];
 };
@@ -114,7 +116,7 @@ void bk_patch_builder_free(bk_patch_builder *b) {
         }
         free(b->ports[d]);
     }
-    free(b->nodes); free(b->wires); free(b->mods); free(b->exposed);
+    free(b->nodes); free(b->wires); free(b->mods); free(b->exposed); free(b->maps);
     free(b->id); free(b->name); free(b->category); free(b->description); free(b->references);
     free(b);
 }
@@ -239,6 +241,14 @@ bk_status bk_patch_modulate(bk_patch_builder *b, int src_node, int src_out,
     return BK_OK;
 }
 
+static int param_taken(const bk_patch_builder *b, int node, int param) {
+    for (int i = 0; i < b->num_exposed; i++)
+        if (b->exposed[i].node == node && b->exposed[i].param == param) return 1;
+    for (int i = 0; i < b->num_maps; i++)
+        if (b->maps[i].node == node && b->maps[i].param == param) return 1;
+    return 0;
+}
+
 int bk_patch_expose(bk_patch_builder *b, const char *id, const char *name, int node, int param) {
     if (!b || b->error[0]) return -1;
     if (!id || !id[0]) return fail(b, "bk_patch_expose: missing id", -1);
@@ -247,9 +257,9 @@ int bk_patch_expose(bk_patch_builder *b, const char *id, const char *name, int n
     for (int i = 0; i < b->num_exposed; i++) {
         if (strcmp(b->exposed[i].id, id) == 0)
             return fail(b, "bk_patch_expose: duplicate param id", -1);
-        if (b->exposed[i].node == node && b->exposed[i].param == param)
-            return fail(b, "bk_patch_expose: param already exposed on node", node);
     }
+    if (param_taken(b, node, param))
+        return fail(b, "bk_patch_expose: param already exposed on node", node);
     if (!GROW(b, exposed, num_exposed, cap_exposed)) return fail(b, "out of memory", -1);
     b_expose *e = &b->exposed[b->num_exposed];
     e->id = dup_str(id);
@@ -258,6 +268,28 @@ int bk_patch_expose(bk_patch_builder *b, const char *id, const char *name, int n
     e->param = param;
     if (!e->id || !e->name) { free(e->id); free(e->name); return fail(b, "out of memory", -1); }
     return b->num_exposed++;
+}
+
+bk_status bk_patch_expose_also(bk_patch_builder *b, int exposed, int node, int param,
+                               float from, float to) {
+    if (!b || b->error[0]) return BK_ERR_ARGUMENT;
+    if (exposed < 0 || exposed >= b->num_exposed) {
+        fail(b, "bk_patch_expose_also: no such exposed param", exposed);
+        return BK_ERR_ARGUMENT;
+    }
+    if (!valid_node(b, node) || param < 0 || param >= b->nodes[node].cls->num_params) {
+        fail(b, "bk_patch_expose_also: no such param on node", node);
+        return BK_ERR_ARGUMENT;
+    }
+    if (param_taken(b, node, param)) {
+        fail(b, "bk_patch_expose_also: param already exposed on node", node);
+        return BK_ERR_ARGUMENT;
+    }
+    if (!(from == from) || !(to == to)) { fail(b, "bk_patch_expose_also: NaN mapping", -1); return BK_ERR_ARGUMENT; }
+    if (!GROW(b, maps, num_maps, cap_maps)) { fail(b, "out of memory", -1); return BK_ERR_ARGUMENT; }
+    b_map m = { exposed, node, param, from, to };
+    b->maps[b->num_maps++] = m;
+    return BK_OK;
 }
 
 bk_status bk_patch_route_notes(bk_patch_builder *b, int node, int enabled) {
@@ -313,6 +345,8 @@ typedef struct patch_def {
     int *exposed_base;      /* per exposed param: index into base[] */
     int *exposed_target;    /* per exposed param: target index or -1 */
     int *exposed_node, *exposed_param;
+    struct c_map { int exposed, node, param, base, target; float from, to; } *maps;
+    int num_maps;
     int num_vals, num_scratch, num_base;
     float *node_base;       /* build-time base value of every node param */
 } patch_def;
@@ -463,6 +497,18 @@ static void p_set_param(void *u, int param, float value) {
         int k = d->exposed_node[param];
         d->nodes[k].cls->set_param(p->states[k], d->exposed_param[param], v);
     }
+    /* Further targets follow along their own ranges and curves. */
+    if (d->num_maps) {
+        float n = bk_param_to_normalized(&d->params[param], v);
+        for (int i = 0; i < d->num_maps; i++) {
+            const struct c_map *m = &d->maps[i];
+            if (m->exposed != param) continue;
+            const bk_param_info *ti = &d->nodes[m->node].cls->params[m->param];
+            float tv = bk_param_from_normalized(ti, m->from + n * (m->to - m->from));
+            p->base[m->base] = tv;
+            if (m->target < 0) d->nodes[m->node].cls->set_param(p->states[m->node], m->param, tv);
+        }
+    }
 }
 
 static float p_get_param(const void *u, int param) {
@@ -568,6 +614,7 @@ static void def_free(patch_def *d) {
     free(d->params); free(d->nodes); free(d->order); free(d->wires); free(d->out_wires);
     free(d->targets); free(d->mod_srcs);
     free(d->exposed_base); free(d->exposed_target); free(d->exposed_node); free(d->exposed_param);
+    free(d->maps);
     free(d);
 }
 
@@ -759,6 +806,23 @@ const bk_unit_class *bk_patch_build(bk_patch_builder *b) {
         for (int t2 = 0; t2 < d->num_targets; t2++)
             if (d->targets[t2].node == be->node && d->targets[t2].param == be->param)
                 d->exposed_target[e] = t2;
+    }
+
+    d->maps = (struct c_map *)calloc((size_t)(b->num_maps + 1), sizeof(struct c_map));
+    if (!d->maps) { def_free(d); fail(b, "out of memory", -1); return NULL; }
+    for (int i = 0; i < b->num_maps; i++) {
+        const b_map *bm = &b->maps[i];
+        struct c_map *m = &d->maps[d->num_maps++];
+        m->exposed = bm->exposed; m->node = bm->node; m->param = bm->param;
+        m->from = bm->from; m->to = bm->to;
+        m->base = d->nodes[bm->node].base + bm->param;
+        m->target = -1;
+        for (int t2 = 0; t2 < d->num_targets; t2++)
+            if (d->targets[t2].node == bm->node && d->targets[t2].param == bm->param) m->target = t2;
+        /* start where the exposed param's default puts it */
+        float n = bk_param_to_normalized(&d->params[bm->exposed], d->params[bm->exposed].def);
+        d->node_base[m->base] = bk_param_from_normalized(
+            &d->nodes[bm->node].cls->params[bm->param], bm->from + n * (bm->to - bm->from));
     }
 
     if (!topo_order(b, d->order)) { def_free(d); fail(b, "out of memory", -1); return NULL; }

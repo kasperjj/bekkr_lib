@@ -285,9 +285,9 @@ static void test_noise(void) {
             CHECK(fabs(mean(g_buf, LEN)) < (c ? 0.3 : 0.02) * rms(g_buf, LEN),
                   "noise %d mean %g, rms %g", c, mean(g_buf, LEN), rms(g_buf, LEN));
         if (c == 0) {
-            double want = 0.3 / sqrt(3.0);
-            CHECK(fabs(rms(g_buf, LEN) - want) < 0.01, "white rms %g, want %g", rms(g_buf, LEN), want);
-            CHECK(peak(g_buf, LEN) <= 0.3001, "white peak %g", peak(g_buf, LEN));
+            double want = 1.0 / sqrt(3.0);   /* full-scale uniform */
+            CHECK(fabs(rms(g_buf, LEN) - want) < 0.02, "white rms %g, want %g", rms(g_buf, LEN), want);
+            CHECK(peak(g_buf, LEN) <= 1.0001, "white peak %g", peak(g_buf, LEN));
         }
     }
     CHECK(fabs(r1[0]) < 0.02 && r1[1] > 0.3 && r1[2] > r1[1], "noise colors: lag-1 r %g %g %g",

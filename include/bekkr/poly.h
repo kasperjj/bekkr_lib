@@ -52,11 +52,36 @@
  * `unison_detune` cents (outer voices at ± half) and panned across
  * `unison_spread`. The sum is scaled by 1/sqrt(unison) to hold the level.
  *
- * ── Output ───────────────────────────────────────────────────────────
+ * ── Stereo placement ─────────────────────────────────────────────────
  *
- * Always stereo. A mono voice (or one whose second output is a control
- * port) is panned; a stereo voice is balanced. Voice inputs, if any, are
- * fed the poly's inputs (all voices hear the same input).
+ * Output is always stereo. Each note gets a place in the field when it
+ * starts, chosen by `pan_mode` and scaled by `pan_amount` (see
+ * bk_poly_pan); unison voices spread around that place. A note moved by
+ * legato or a chord change keeps its place (in pitch mode it follows the
+ * new pitch). A mono voice (or one whose second output is a control
+ * port) is panned with a constant-power law (cos/sin: a centred voice is
+ * -3 dB on each side, and loudness holds wherever it sits); a stereo
+ * voice is balanced (centre unchanged, the far side fades).
+ *
+ * ── Per-voice signals ────────────────────────────────────────────────
+ *
+ * A voice can ask for per-voice control signals by declaring control
+ * inputs with these ids (in a patch: bk_patch_add_port(b, 0,
+ * &bk_voice_pitch_port), then connect or modulate from BK_PATCH_IO):
+ *
+ *   voice_pitch     octaves from C4 (261.63 Hz), -5 .. 5: key tracking
+ *   voice_pan       the voice's place, -1 (left) .. 1 (right)
+ *   voice_random    a random value per note and voice, -1 .. 1 (seeded)
+ *   voice_velocity  the note's velocity, 0 .. 1
+ *   voice_gate      1 while the note is held, 0 after note_off
+ *
+ * The poly fills them for each voice; they do not appear as poly inputs.
+ * Other voice inputs are poly inputs, heard by every voice. A voice that
+ * takes voice_pan places itself: the poly then mixes it unpanned (it
+ * should have stereo outputs). For key tracking, bk_voice_pitch_depth()
+ * gives the modulation depth for a given tracking amount.
+ *
+ * Voices without an `active` hook stop as soon as they are released.
  *
  * ── Chords ───────────────────────────────────────────────────────────
  *
@@ -89,6 +114,8 @@ typedef enum bk_poly_param {
     BK_POLY_UNISON,         /* int, 1 .. 8, default 1: voices per note */
     BK_POLY_UNISON_DETUNE,  /* cents, 0 .. 100, default 20: total detune spread */
     BK_POLY_UNISON_SPREAD,  /* 0 .. 1, default 0.5: stereo spread of unison voices */
+    BK_POLY_PAN_MODE,       /* enum bk_poly_pan, default centre: where each note sits */
+    BK_POLY_PAN_AMOUNT,     /* 0 .. 1, default 0.5: width of the note placement */
     BK_POLY_NUM_PARAMS
 } bk_poly_param;
 
@@ -103,6 +130,14 @@ typedef enum bk_poly_priority {
     BK_POLY_PRIORITY_LOW,
     BK_POLY_PRIORITY_HIGH
 } bk_poly_priority;
+
+typedef enum bk_poly_pan {
+    BK_POLY_PAN_CENTRE = 0,  /* every note in the middle */
+    BK_POLY_PAN_ALTERNATE,   /* successive notes left, right, left, ... */
+    BK_POLY_PAN_SPREAD,      /* each voice has a fixed place across the field */
+    BK_POLY_PAN_RANDOM,      /* a random place per note (seeded) */
+    BK_POLY_PAN_PITCH        /* low notes left, high notes right (±3 octaves around C4) */
+} bk_poly_pan;
 
 typedef enum bk_poly_steal {
     BK_POLY_STEAL_RELEASED = 0,  /* oldest released note, else oldest held */
@@ -132,11 +167,31 @@ int bk_poly_param_index(const bk_unit_class *cls, bk_poly_param param);
  * replaces the held notes and `priority` picks the one that sounds. */
 void bk_poly_set_chord(void *poly, const float *freqs, int n, float velocity);
 
+/* Assign notes to voices directly: slot i (a voice, or `unison` voices)
+ * plays freqs[i]; 0 or a negative value releases it, as do slots past
+ * n. Unlike bk_poly_set_chord nothing is paired by pitch, so voices keep
+ * fixed roles (and may cross while gliding) and doubled notes stay
+ * doubled. Changes use legato transitions. Poly mode only. */
+void bk_poly_set_voices(void *poly, const float *freqs, int n, float velocity);
+
 /* Release every note (voices finish their release). */
 void bk_poly_all_notes_off(void *poly);
 
 /* Number of voices currently processing. */
 int bk_poly_voices_sounding(const void *poly);
+
+/* Per-voice signal inputs (see "Per-voice signals"). */
+extern const bk_port_info bk_voice_pitch_port;
+extern const bk_port_info bk_voice_pan_port;
+extern const bk_port_info bk_voice_random_port;
+extern const bk_port_info bk_voice_velocity_port;
+extern const bk_port_info bk_voice_gate_port;
+
+/* Modulation depth (for bk_patch_modulate from voice_pitch) that makes
+ * `info` track the played note: for a log param, amount 1 moves it one
+ * octave per octave played (full key tracking), 0.5 half that; for a
+ * linear param, `amount` is param units per octave. */
+float bk_voice_pitch_depth(const bk_param_info *info, float amount);
 
 #ifdef __cplusplus
 }

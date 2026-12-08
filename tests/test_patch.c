@@ -287,12 +287,49 @@ static void test_errors(void) {
     CHECK(bk_patch_builder_new(NULL, "x") == NULL, "id required");
 }
 
+/* One exposed param drives two nodes, the second inverted. */
+static void test_expose_also(void) {
+    bk_patch_builder *b = bk_patch_builder_new("xf", "Crossfade");
+    int a = bk_patch_add(b, &bk_osc_class, "a");
+    int c = bk_patch_add(b, &bk_osc_class, "b");
+    bk_patch_connect(b, a, 0, BK_PATCH_IO, bk_patch_add_output(b, "out", "Out"));
+    bk_patch_connect(b, c, 0, BK_PATCH_IO, 0);
+    int e = bk_patch_expose(b, "freq", "Frequency", a, BK_OSC_FREQUENCY);
+    CHECK(bk_patch_expose_also(b, e, c, BK_OSC_FREQUENCY, 1.0f, 0.0f) == BK_OK, "expose_also");
+    CHECK(bk_patch_expose_also(b, e, c, BK_OSC_FREQUENCY, 0.0f, 1.0f) == BK_ERR_ARGUMENT,
+          "a param is driven by one exposed param only");
+    bk_patch_builder_free(b);
+
+    b = bk_patch_builder_new("xf", "Crossfade");
+    a = bk_patch_add(b, &bk_osc_class, "a");
+    c = bk_patch_add(b, &bk_osc_class, "b");
+    bk_patch_connect(b, a, 0, BK_PATCH_IO, bk_patch_add_output(b, "out", "Out"));
+    e = bk_patch_expose(b, "freq", "Frequency", a, BK_OSC_FREQUENCY);
+    bk_patch_expose_also(b, e, c, BK_OSC_FREQUENCY, 1.0f, 0.0f);
+    const bk_unit_class *cls = bk_patch_build(b);
+    CHECK(cls != NULL, "build");
+    if (!cls) { bk_patch_builder_free(b); return; }
+    void *p = bk_unit_new(cls, SR);
+    const bk_param_info *fi = &bk_osc_class.params[BK_OSC_FREQUENCY];
+    float n0 = bk_param_to_normalized(fi, fi->def);
+    float b0 = bk_osc_class.get_param(bk_patch_node(cls, p, c), BK_OSC_FREQUENCY);
+    CHECK(fabsf(b0 - bk_param_from_normalized(fi, 1.0f - n0)) < 1e-2f, "mirrored at build: %g", b0);
+    cls->set_param(p, 0, fi->max);
+    CHECK(bk_osc_class.get_param(bk_patch_node(cls, p, c), BK_OSC_FREQUENCY) == fi->min,
+          "opposite end");
+    CHECK(bk_osc_class.get_param(bk_patch_node(cls, p, a), BK_OSC_FREQUENCY) == fi->max, "primary");
+    bk_test_unit_class(cls);
+    bk_unit_free(p);
+    bk_patch_class_free(cls);
+}
+
 void test_patch(void) {
     test_identity();
     test_modulation();
     test_feedback();
     test_seeds();
     test_errors();
+    test_expose_also();
     test_acid();
     test_nesting();
 }

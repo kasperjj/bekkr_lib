@@ -15,8 +15,11 @@
  * Pink: three parallel leaky integrators plus a direct term (an
  * "economy" pinking filter). Brown: one leaky integrator. Poles are
  * rescaled with the sample rate so the spectrum's corners hold; at
- * 44.1 kHz it is the original voicing. Output: white peaks at
- * 0.3 · level; pink and brown sit at a similar loudness.
+ * 44.1 kHz it is the original voicing. Output: white is full scale,
+ * uniform in ±level (RMS 0.58 · level). Pink and brown have no hard
+ * bound; they are scaled to the same RMS (about 0.19 · level) so their
+ * peaks stay near ±level. Pink therefore sounds a little quieter than
+ * white at the same level; for an exact match scale it in the host.
  *
  * References:
  *   P. Kellet, pink noise filter ("economy" version), music-dsp

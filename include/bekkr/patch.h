@@ -56,7 +56,8 @@
  *
  * Params: only exposed params are visible from outside. An exposed param
  * mirrors its target's range, unit and type; setting it sets the target's
- * base value. Params that are not exposed keep their build-time values
+ * base value, and that of any further targets added with
+ * bk_patch_expose_also. Params that are not exposed keep their build-time values
  * (bk_patch_set).
  *
  * Notes: note_on/note_off go to every node with note hooks, unless
@@ -116,6 +117,14 @@ bk_status bk_patch_modulate(bk_patch_builder *b, int src_node, int src_out,
 /* Make a node param visible as a patch param; returns its index. */
 int bk_patch_expose(bk_patch_builder *b, const char *id, const char *name,
                     int node, int param);
+
+/* Let exposed param `exposed` also drive another node param. The
+ * exposed value's normalized position n (0 .. 1 along its own curve) is
+ * mapped to from + n·(to - from) along the target's range and curve:
+ * (0, 1) follows, (1, 0) moves opposite (a crossfade), (0.2, 0.6) covers
+ * part of the range. The target's build-time value is replaced. */
+bk_status bk_patch_expose_also(bk_patch_builder *b, int exposed, int node, int param,
+                               float from, float to);
 
 /* Choose whether `node` receives the patch's notes (default: yes, if it
  * has note hooks). */

@@ -137,6 +137,18 @@ stereo spread. Put time-based effects after the poly, not inside the
 voice. `bk_poly_set_chord()` moves a held chord to a new one with the
 least motion, gliding voices that support it.
 
+Voices stay mono; the poly places them in the stereo field. Each new
+note gets a position from `poly_pan_mode` (centre, alternate, spread
+across voices, random, or by pitch) scaled by `poly_pan_amount`, with
+unison copies spread around it, using a constant-power pan law. A voice
+patch can also take per-voice signals as control inputs:
+`voice_pitch` (for key tracking, see `bk_voice_pitch_depth()`),
+`voice_pan`, `voice_random`, `voice_velocity` and `voice_gate`. The poly
+fills them for each voice, so a cutoff can follow the keyboard or an LFO
+can run at a different phase in every voice. `bk_poly_set_voices()`
+assigns notes to voices directly, for fixed voice roles and doubled
+notes.
+
 `bekkr/harmony.h` builds the chords: scales, chord qualities, diatonic
 chords, voicings and inversions, and voice leading.
 `bekkr/chord_instruments.h` puts it together: ready-made pad, bell and
@@ -149,7 +161,7 @@ note_on(new), and legato is note_on(new) then note_off(old).
 
 ## Units
 
-94 units. Each links to its entry in the generated parameter reference,
+96 units. Each links to its entry in the generated parameter reference,
 [docs/units.md](docs/units.md).
 
 | Category | Units |
@@ -167,9 +179,9 @@ note_on(new), and legato is note_on(new) then note_off(old).
 | reverb | [`cloud`](docs/units.md#cloud), [`hall`](docs/units.md#hall), [`plate`](docs/units.md#plate), [`room`](docs/units.md#room), [`rumble`](docs/units.md#rumble), [`spring`](docs/units.md#spring)
 | granular | [`granular_blur`](docs/units.md#granular_blur), [`granular`](docs/units.md#granular), [`granular_freeze`](docs/units.md#granular_freeze), [`granular_scrub`](docs/units.md#granular_scrub)
 | looper | [`stutter`](docs/units.md#stutter), [`tape_loop`](docs/units.md#tape_loop)
-| stereo | [`multiband_imager`](docs/units.md#multiband_imager), [`spectral_drift`](docs/units.md#spectral_drift), [`stereo_spread`](docs/units.md#stereo_spread), [`stereo_width`](docs/units.md#stereo_width)
+| stereo | [`multiband_imager`](docs/units.md#multiband_imager), [`pan`](docs/units.md#pan), [`spectral_drift`](docs/units.md#spectral_drift), [`stereo_spread`](docs/units.md#stereo_spread), [`stereo_width`](docs/units.md#stereo_width)
 | control | [`combine`](docs/units.md#combine), [`env_ad`](docs/units.md#env_ad), [`env_adsr`](docs/units.md#env_adsr), [`env_ahd`](docs/units.md#env_ahd), [`env_follower`](docs/units.md#env_follower), [`gusts`](docs/units.md#gusts), [`lfo`](docs/units.md#lfo), [`lorenz`](docs/units.md#lorenz), [`mod_delay`](docs/units.md#mod_delay), [`mod_invert`](docs/units.md#mod_invert), [`noise_walk`](docs/units.md#noise_walk), [`pitch_sequencer`](docs/units.md#pitch_sequencer), [`random_lfo`](docs/units.md#random_lfo), [`sample_hold`](docs/units.md#sample_hold), [`slew`](docs/units.md#slew), [`step_sequencer`](docs/units.md#step_sequencer), [`tides`](docs/units.md#tides)
-| utility | [`trim`](docs/units.md#trim)
+| utility | [`gain`](docs/units.md#gain), [`trim`](docs/units.md#trim)
 
 ## Building
 
