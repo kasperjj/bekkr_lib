@@ -107,6 +107,7 @@ static const bk_unit_class *const k_units[] = {
     &bk_slew_class,
     &bk_step_sequencer_class,
     &bk_tides_class,
+    &bk_channel_class,
     &bk_gain_class,
     &bk_trim_class,
 };

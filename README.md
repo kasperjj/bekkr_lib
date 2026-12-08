@@ -180,6 +180,21 @@ synthesized body, or several samplers on key zones for a multi-sample
 instrument. Nothing is copied or allocated while playing. See
 `examples/sampler.c`, which also loads a WAV file.
 
+### Mixing
+
+`bk_channel` is a channel strip: trim, polarity, pan (constant power for
+mono, balance for stereo), a dB fader and mute, all smoothed, with
+post-fader outputs for the bus and pre-fader outputs for sends.
+
+`bk_mixer` builds a whole mix into one unit. Channels take a source unit
+(an instrument living in the mixer) or the mixer's own inputs; each
+strip can hold insert effects; buses sum their members into sub-mixes
+that nest under the master; sends tap a channel or bus pre- or
+post-fader into any bus, so a send/return bus is a bus with a fully wet
+effect on it. Every control becomes a param (`drums.level`,
+`keys.send.verb`, `master.glue.threshold`), and solo works across the
+tree without silencing effect returns. See `examples/mixdown.c`.
+
 `bekkr/harmony.h` builds the chords: scales, chord qualities, diatonic
 chords, voicings and inversions, and voice leading.
 `bekkr/chord_instruments.h` puts it together: ready-made pad, bell and
@@ -192,7 +207,7 @@ note_on(new), and legato is note_on(new) then note_off(old).
 
 ## Units
 
-97 units. Each links to its entry in the generated parameter reference,
+98 units. Each links to its entry in the generated parameter reference,
 [docs/units.md](docs/units.md).
 
 | Category | Units |
@@ -212,7 +227,7 @@ note_on(new), and legato is note_on(new) then note_off(old).
 | looper | [`stutter`](docs/units.md#stutter), [`tape_loop`](docs/units.md#tape_loop)
 | stereo | [`multiband_imager`](docs/units.md#multiband_imager), [`pan`](docs/units.md#pan), [`spectral_drift`](docs/units.md#spectral_drift), [`stereo_spread`](docs/units.md#stereo_spread), [`stereo_width`](docs/units.md#stereo_width)
 | control | [`combine`](docs/units.md#combine), [`env_ad`](docs/units.md#env_ad), [`env_adsr`](docs/units.md#env_adsr), [`env_ahd`](docs/units.md#env_ahd), [`env_follower`](docs/units.md#env_follower), [`gusts`](docs/units.md#gusts), [`lfo`](docs/units.md#lfo), [`lorenz`](docs/units.md#lorenz), [`mod_delay`](docs/units.md#mod_delay), [`mod_invert`](docs/units.md#mod_invert), [`noise_walk`](docs/units.md#noise_walk), [`pitch_sequencer`](docs/units.md#pitch_sequencer), [`random_lfo`](docs/units.md#random_lfo), [`sample_hold`](docs/units.md#sample_hold), [`slew`](docs/units.md#slew), [`step_sequencer`](docs/units.md#step_sequencer), [`tides`](docs/units.md#tides)
-| utility | [`gain`](docs/units.md#gain), [`trim`](docs/units.md#trim)
+| utility | [`channel`](docs/units.md#channel), [`gain`](docs/units.md#gain), [`trim`](docs/units.md#trim)
 
 ## Building
 

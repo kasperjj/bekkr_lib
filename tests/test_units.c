@@ -259,6 +259,7 @@ void test_modfx(void);
 void test_reverbs(void);
 void test_voices(void);
 void test_sampler(void);
+void test_mixer(void);
 
 int main(void) {
     test_helpers();
@@ -284,6 +285,7 @@ int main(void) {
     test_reverbs();
     test_voices();
     test_sampler();
+    test_mixer();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
