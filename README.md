@@ -157,6 +157,17 @@ drone), highest (the bass is safe) and lowest (the top line is safe), and
 `poly_steal_glide` makes a stolen voice slide to its new note instead of
 restarting, so few voices with long glides smear chords together.
 
+### Layering
+
+`bk_patch_note_zone()` gives a node a key range, a velocity range,
+crossfade edges, transpose, detune and a start delay. Inside a voice
+patch that makes a layered voice: a soft layer that crossfades into a
+hard one with velocity, an octave layer that enters late on the upper
+keys, layers wired into each other. With `bk_poly` nodes it makes a
+split or layered instrument whose parts have their own voice handling
+(a legato bass below a polyphonic pad) and share effects. Layers that
+are not playing are skipped. See `examples/layers.c`.
+
 `bekkr/harmony.h` builds the chords: scales, chord qualities, diatonic
 chords, voicings and inversions, and voice leading.
 `bekkr/chord_instruments.h` puts it together: ready-made pad, bell and

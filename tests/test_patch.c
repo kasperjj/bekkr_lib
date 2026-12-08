@@ -323,6 +323,161 @@ static void test_expose_also(void) {
     bk_patch_class_free(cls);
 }
 
+/* ── Note zones ───────────────────────────────────────────────────── */
+
+/* A probe voice: outputs frequency × velocity × 0.001 while held,
+ * counts its process calls. */
+typedef struct { float f, v; int held; } zprobe;
+static long g_zcalls;
+static const bk_param_info k_zp_params[1] = {
+    { "x", "X", "", "Unused.", BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.0f, 0, NULL },
+};
+static bk_status zp_init(const bk_unit_class *c, void *u, float sr, void *m, size_t s) {
+    (void)c; (void)sr; (void)m; (void)s; memset(u, 0, sizeof(zprobe)); return BK_OK;
+}
+static void zp_reset(void *u) { memset(u, 0, sizeof(zprobe)); }
+static void zp_set(void *u, int i, float v) { (void)u; (void)i; (void)v; }
+static float zp_get(const void *u, int i) { (void)u; (void)i; return 0.0f; }
+static void zp_process(void *u, const float *const *in, float *const *out, int n) {
+    zprobe *z = (zprobe *)u;
+    (void)in;
+    g_zcalls++;
+    for (int i = 0; i < n; i++) out[0][i] = z->held ? z->f * z->v * 0.001f : 0.0f;
+}
+static void zp_on(void *u, float f, float v) { zprobe *z = (zprobe *)u; z->f = f; z->v = v; z->held = 1; }
+static void zp_off(void *u, float f) { zprobe *z = (zprobe *)u; if (z->held && fabsf(f / z->f - 1.0f) < 1e-4f) z->held = 0; }
+static int zp_active(const void *u) { return ((const zprobe *)u)->held; }
+static const bk_unit_class k_zprobe = {
+    .id = "zprobe", .name = "Zone Probe", .category = "voice", .description = "Test voice.",
+    .num_inputs = 0, .num_outputs = 1, .num_params = 1, .params = k_zp_params,
+    .state_size = sizeof(zprobe), .init = zp_init, .reset = zp_reset, .set_param = zp_set,
+    .get_param = zp_get, .process = zp_process, .note_on = zp_on, .note_off = zp_off,
+    .active = zp_active,
+};
+
+static float render1(const bk_unit_class *cls, void *u, int n) {
+    float buf[512];
+    float *o[1] = { buf };
+    float last = 0.0f;
+    while (n > 0) {
+        int k = n < 512 ? n : 512;
+        cls->process(u, NULL, o, k);
+        last = buf[k - 1];
+        n -= k;
+    }
+    return last;
+}
+
+static int close_to(float a, float b) { return fabsf(a - b) < 1e-4f * (fabsf(b) + 1.0f); }
+
+static void test_zones(void) {
+    bk_patch_builder *b = bk_patch_builder_new("layers", "Layers");
+    int lo = bk_patch_add(b, &k_zprobe, "low");
+    int hi = bk_patch_add(b, &k_zprobe, "high");
+    int up = bk_patch_add(b, &k_zprobe, "octave");
+    int sw = bk_patch_add(b, &k_zprobe, "swell");
+    int out = bk_patch_add_output(b, "out", "Out");
+    for (int k = 0; k < 4; k++) bk_patch_connect(b, k, 0, BK_PATCH_IO, out);
+    bk_note_zone z = BK_NOTE_ZONE_ALL;
+    z.key_hi = 59.0f; z.vel_hi = 0.6f; z.vel_fade = 0.2f;
+    bk_patch_note_zone(b, lo, &z);
+    z = (bk_note_zone)BK_NOTE_ZONE_ALL;
+    z.key_lo = 60.0f; z.vel_lo = 0.4f; z.vel_fade = 0.2f;
+    bk_patch_note_zone(b, hi, &z);
+    z = (bk_note_zone)BK_NOTE_ZONE_ALL;
+    z.key_lo = 200.0f; z.key_hi = 200.0f;              /* reached by nothing ... */
+    bk_patch_note_zone(b, sw, &z);
+    z = (bk_note_zone)BK_NOTE_ZONE_ALL;
+    z.transpose = 12.0f; z.detune = 0.0f; z.delay = 0.01f;
+    bk_patch_note_zone(b, up, &z);
+    z.key_lo = 50.0f; z.key_hi = 40.0f;
+    CHECK(bk_patch_note_zone(b, up, &z) == BK_ERR_ARGUMENT, "invalid zone rejected");
+    const bk_unit_class *cls = bk_patch_build(b);
+    CHECK(cls == NULL, "failed builder does not build");
+    bk_patch_builder_free(b);
+
+    /* again, valid */
+    b = bk_patch_builder_new("layers", "Layers");
+    lo = bk_patch_add(b, &k_zprobe, "low");
+    hi = bk_patch_add(b, &k_zprobe, "high");
+    up = bk_patch_add(b, &k_zprobe, "octave");
+    out = bk_patch_add_output(b, "out", "Out");
+    for (int k = 0; k < 3; k++) bk_patch_connect(b, k, 0, BK_PATCH_IO, out);
+    z = (bk_note_zone)BK_NOTE_ZONE_ALL;
+    z.key_hi = 59.0f; z.vel_hi = 0.6f; z.vel_fade = 0.2f;
+    bk_patch_note_zone(b, lo, &z);
+    z = (bk_note_zone)BK_NOTE_ZONE_ALL;
+    z.key_lo = 60.0f; z.vel_lo = 0.4f; z.vel_fade = 0.2f;
+    bk_patch_note_zone(b, hi, &z);
+    z = (bk_note_zone)BK_NOTE_ZONE_ALL;
+    z.transpose = 12.0f; z.delay = 0.01f;
+    bk_patch_note_zone(b, up, &z);
+    cls = bk_patch_build(b);
+    CHECK(cls != NULL, "zone build");
+    if (!cls) { bk_patch_builder_free(b); return; }
+    void *u = bk_unit_new(cls, SR);
+
+    g_zcalls = 0;
+    render1(cls, u, 4800);
+    CHECK(g_zcalls == 0, "idle layers are skipped: %ld calls", g_zcalls);
+    CHECK(!cls->active(u), "idle");
+
+    /* low key, soft: only the low layer (full gain at v 0.3), no octave yet */
+    float f48 = bk_note_to_hz(48.0f);
+    cls->note_on(u, f48, 0.3f);
+    CHECK(cls->active(u), "delayed note pending counts as active");
+    CHECK(close_to(render1(cls, u, 100), f48 * 0.3f * 0.001f), "key split: low layer");
+    /* after the 10 ms delay the octave layer joins, an octave up */
+    CHECK(close_to(render1(cls, u, 480), f48 * 0.3f * 0.001f + 2.0f * f48 * 0.3f * 0.001f),
+          "delayed, transposed layer");
+    cls->note_off(u, f48);
+    CHECK(close_to(render1(cls, u, 10), 0.0f), "released");
+
+    /* high key, middle velocity: high layer at fade 0.5 */
+    float f72 = bk_note_to_hz(72.0f);
+    cls->note_on(u, f72, 0.5f);
+    cls->note_off(u, f72);   /* before the delay: the octave layer never starts */
+    cls->note_on(u, f72, 0.5f);
+    float v = render1(cls, u, 100);
+    CHECK(close_to(v, 0.5f * f72 * 0.5f * 0.001f), "velocity crossfade: %g", v);
+    cls->note_off(u, f72);
+    render1(cls, u, 600);
+    cls->note_on(u, f72, 1.0f);   /* top of the scale: the high layer is at full level */
+    v = render1(cls, u, 100);
+    CHECK(close_to(v, f72 * 1.0f * 0.001f), "no fade at the end of the scale: %g", v);
+    cls->note_off(u, f72);
+    render1(cls, u, 600);
+    CHECK(!cls->active(u), "note released before its delayed start never sounds");
+    bk_unit_free(u);
+    bk_patch_class_free(cls);
+
+    /* a polyphonic node: the fade scales velocity per note */
+    const bk_unit_class *poly = bk_poly_build(&k_zprobe, 4, "zpoly", "Zone Poly");
+    b = bk_patch_builder_new("split", "Split");
+    int pn = bk_patch_add(b, poly, "upper");
+    bk_patch_connect(b, pn, 0, BK_PATCH_IO, bk_patch_add_output(b, "out", "Out"));
+    z = (bk_note_zone)BK_NOTE_ZONE_ALL;
+    z.key_lo = 60.0f; z.key_fade = 12.0f;
+    bk_patch_note_zone(b, pn, &z);
+    cls = bk_patch_build(b);
+    CHECK(cls != NULL, "split build");
+    if (cls) {
+        u = bk_unit_new(cls, SR);
+        cls->note_on(u, bk_note_to_hz(66.0f), 1.0f);   /* half way into the fade */
+        cls->note_on(u, bk_note_to_hz(84.0f), 1.0f);   /* past it */
+        float want = (0.5f * bk_note_to_hz(66.0f) + bk_note_to_hz(84.0f)) * 0.001f * 0.70710678f;
+        CHECK(close_to(render1(cls, u, 64), want), "per-note fade on a poly node");
+        cls->note_on(u, bk_note_to_hz(40.0f), 1.0f);   /* outside */
+        CHECK(close_to(render1(cls, u, 64), want), "split excludes low notes");
+        bk_test_unit_class(cls);
+        bk_unit_free(u);
+        bk_patch_class_free(cls);
+    } else {
+        bk_patch_builder_free(b);
+    }
+    bk_poly_class_free(poly);
+}
+
 void test_patch(void) {
     test_identity();
     test_modulation();
@@ -330,6 +485,7 @@ void test_patch(void) {
     test_seeds();
     test_errors();
     test_expose_also();
+    test_zones();
     test_acid();
     test_nesting();
 }

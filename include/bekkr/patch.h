@@ -61,8 +61,20 @@
  * (bk_patch_set).
  *
  * Notes: note_on/note_off go to every node with note hooks, unless
- * routing is narrowed with bk_patch_route_notes. The patch's `active`
- * reports activity if any node with an active hook is active.
+ * routing is narrowed with bk_patch_route_notes, or shaped per node with
+ * bk_patch_note_zone (key and velocity ranges, crossfades, transpose,
+ * detune, start delay). The patch's `active` reports activity if any
+ * node with an active hook is active, or a delayed note is pending.
+ *
+ * Layering: zones turn a patch into a layered voice (several sub-voice
+ * nodes, split or crossfaded by key and velocity, octave or detuned
+ * doublings, late-entering swells, and since they sit in one patch they
+ * can be wired into each other) or, with bk_poly nodes, into a split /
+ * layered instrument of independent parts feeding shared effects.
+ *
+ * Idle nodes: a node that takes notes, reports `active`, and has nothing
+ * wired into it is skipped while idle (its outputs read 0), so layers
+ * that are not playing cost nothing.
  *
  * Memory: all node state and buffers live in the patch's external memory
  * (memory_size of the built class); building allocates, running never
@@ -81,6 +93,21 @@ extern "C" {
 #define BK_PATCH_IO (-1)
 
 typedef struct bk_patch_builder bk_patch_builder;
+
+/* Which notes a node hears, and how (see bk_patch_note_zone). Keys are
+ * MIDI note numbers (60 = C4, fractional allowed), velocities 0 .. 1. */
+typedef struct bk_note_zone {
+    float key_lo, key_hi;   /* inclusive key range */
+    float vel_lo, vel_hi;   /* inclusive velocity range */
+    float key_fade;         /* semitones over which the layer fades in at each inner key edge; 0 = hard */
+    float vel_fade;         /* velocity span of the fade at each inner velocity edge; 0 = hard */
+    float transpose;        /* semitones added to every note */
+    float detune;           /* cents added to every note */
+    float delay;            /* seconds before the node receives its note_on, 0 .. 10 */
+} bk_note_zone;
+
+/* Every note, unchanged: start from this and adjust. */
+#define BK_NOTE_ZONE_ALL { 0.0f, 127.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }
 
 /* Start a patch. `id` and `name` become the built class's id and name. */
 bk_patch_builder *bk_patch_builder_new(const char *id, const char *name);
@@ -125,6 +152,17 @@ int bk_patch_expose(bk_patch_builder *b, const char *id, const char *name,
  * part of the range. The target's build-time value is replaced. */
 bk_status bk_patch_expose_also(bk_patch_builder *b, int exposed, int node, int param,
                                float from, float to);
+
+/* Give `node` (which must take notes) a note zone: it hears only notes
+ * inside the key and velocity ranges, transposed and detuned, after the
+ * delay. Inside a fade edge the layer is attenuated linearly (edges at
+ * the ends of the scale, key 0 / 127 and velocity 0 / 1, never fade, so
+ * a layer covering velocities 0.45 .. 1 is at full level at 1): for an
+ * ordinary node the patch scales its audio outputs by the fade of its
+ * latest note; for a polyphonic node (a bk_poly), which plays many
+ * notes, the fade scales each note's velocity instead. A note released
+ * before its delayed start is dropped. Implies note routing. */
+bk_status bk_patch_note_zone(bk_patch_builder *b, int node, const bk_note_zone *zone);
 
 /* Choose whether `node` receives the patch's notes (default: yes, if it
  * has note hooks). */

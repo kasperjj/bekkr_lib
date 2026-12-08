@@ -30,6 +30,8 @@ typedef struct {
     char  *name;
     float *base;        /* num_params base values */
     int    notes;       /* receives note_on/note_off */
+    int    has_zone;
+    bk_note_zone zone;
 } b_node;
 
 typedef struct { int src, src_out, dst, dst_in; } b_wire;
@@ -300,6 +302,23 @@ bk_status bk_patch_route_notes(bk_patch_builder *b, int node, int enabled) {
     return BK_OK;
 }
 
+bk_status bk_patch_note_zone(bk_patch_builder *b, int node, const bk_note_zone *z) {
+    if (!b || b->error[0]) return BK_ERR_ARGUMENT;
+    if (!valid_node(b, node)) { fail(b, "bk_patch_note_zone: no node", node); return BK_ERR_ARGUMENT; }
+    const bk_unit_class *c = b->nodes[node].cls;
+    if (!c->note_on) { fail(b, "bk_patch_note_zone: node takes no notes", node); return BK_ERR_ARGUMENT; }
+    if (!z || !(z->key_lo <= z->key_hi) || !(z->vel_lo <= z->vel_hi) || !(z->key_fade >= 0.0f) ||
+        !(z->vel_fade >= 0.0f) || !(z->delay >= 0.0f && z->delay <= 10.0f) ||
+        !(z->transpose == z->transpose) || !(z->detune == z->detune)) {
+        fail(b, "bk_patch_note_zone: invalid zone for node", node);
+        return BK_ERR_ARGUMENT;
+    }
+    b->nodes[node].has_zone = 1;
+    b->nodes[node].zone = *z;
+    b->nodes[node].notes = 1;
+    return BK_OK;
+}
+
 /* ── Compiled definition ──────────────────────────────────────────── */
 
 typedef struct {
@@ -326,7 +345,16 @@ typedef struct {
     int wire_first, wire_count;   /* incoming wires (c_wire.dst = input index) */
     int mod_first, mod_count;     /* range in targets */
     uint32_t seed;      /* default seed for nodes with a seed hook */
+    int has_zone;
+    bk_note_zone zone;
+    float pitch_ratio;  /* transpose and detune as a frequency ratio */
+    int polyphonic;     /* zone fades scale velocity instead of output */
+    int skippable;      /* note-driven source: skip while idle */
+    unsigned audio_mask;  /* outputs a zone fade applies to */
 } c_node;
+
+#define PENDING 8   /* delayed notes waiting per node */
+typedef struct { float f, v; int32_t left; } pending_t;
 
 typedef struct patch_def {
     bk_unit_class cls;  /* must be first */
@@ -356,6 +384,11 @@ typedef struct {
     float  *vals, *scratch, *base, *pushed;
     float **in_ptrs, **out_ptrs;
     void  **states;
+    float  *zone_gain;          /* per node: fade of its current note */
+    int32_t *delay;             /* per node: start delay in samples */
+    int    *npend;              /* per node: delayed notes waiting */
+    unsigned char *skipped;     /* per node: idle, outputs zeroed */
+    pending_t *pend;            /* per node: PENDING slots */
 } patch_inst;
 
 #define ALIGN16(x) (((x) + 15u) & ~(size_t)15u)
@@ -364,6 +397,7 @@ typedef struct {
  * given; returns the total size. */
 typedef struct {
     size_t vals, scratch, base, pushed, in_ptrs, out_ptrs, states;
+    size_t zgain, delay, npend, skipped, pend;
     size_t *node_state, *node_mem, *node_mem_size;
 } layout_t;
 
@@ -376,9 +410,15 @@ static size_t layout(const patch_def *d, float sr, layout_t *off) {
     size_t ip = at; at = ALIGN16(at + (size_t)d->num_scratch * sizeof(float *));
     size_t op = at; at = ALIGN16(at + (size_t)d->num_vals * sizeof(float *));
     size_t st = at; at = ALIGN16(at + (size_t)d->num_nodes * sizeof(void *));
+    size_t zg = at; at = ALIGN16(at + (size_t)d->num_nodes * sizeof(float));
+    size_t dl = at; at = ALIGN16(at + (size_t)d->num_nodes * sizeof(int32_t));
+    size_t np = at; at = ALIGN16(at + (size_t)d->num_nodes * sizeof(int));
+    size_t sk = at; at = ALIGN16(at + (size_t)d->num_nodes);
+    size_t pd = at; at = ALIGN16(at + (size_t)d->num_nodes * PENDING * sizeof(pending_t));
     if (off) {
         off->vals = v; off->scratch = s; off->base = b; off->pushed = p;
         off->in_ptrs = ip; off->out_ptrs = op; off->states = st;
+        off->zgain = zg; off->delay = dl; off->npend = np; off->skipped = sk; off->pend = pd;
     }
     for (int k = 0; k < d->num_nodes; k++) {
         const bk_unit_class *c = d->nodes[k].cls;
@@ -442,6 +482,13 @@ static bk_status p_init(const bk_unit_class *cls, void *u, float sr, void *mem, 
     p->in_ptrs = (float **)(m + lo.in_ptrs);
     p->out_ptrs = (float **)(m + lo.out_ptrs);
     p->states = (void **)(m + lo.states);
+    p->zone_gain = (float *)(m + lo.zgain);
+    p->delay = (int32_t *)(m + lo.delay);
+    p->npend = (int *)(m + lo.npend);
+    p->skipped = m + lo.skipped;
+    p->pend = (pending_t *)(m + lo.pend);
+    for (int k = 0; k < d->num_nodes; k++)
+        p->delay[k] = d->nodes[k].has_zone ? (int32_t)(d->nodes[k].zone.delay * sr + 0.5f) : 0;
 
     bk_status st = BK_OK;
     for (int k = 0; k < d->num_nodes && st == BK_OK; k++) {
@@ -473,6 +520,11 @@ static void p_reset(void *u) {
         if (d->nodes[k].cls->reset) d->nodes[k].cls->reset(p->states[k]);
     memset(p->vals, 0, (size_t)d->num_vals * sizeof(float));
     memset(p->scratch, 0, (size_t)d->num_scratch * sizeof(float));
+    for (int k = 0; k < d->num_nodes; k++) {
+        p->zone_gain[k] = 1.0f;
+        p->npend[k] = 0;
+        p->skipped[k] = 0;
+    }
     for (int t = 0; t < d->num_targets; t++) {
         const c_mod_target *tg = &d->targets[t];
         float v = p->base[tg->base];
@@ -518,6 +570,8 @@ static float p_get_param(const void *u, int param) {
     return p->base[d->exposed_base[param]];
 }
 
+static void fire_pending(patch_inst *p, int k);
+
 static void p_process(void *u, const float *const *in, float *const *out, int frames) {
     patch_inst *p = (patch_inst *)u;
     const patch_def *d = p->d;
@@ -527,6 +581,16 @@ static void p_process(void *u, const float *const *in, float *const *out, int fr
         for (int o = 0; o < d->num_nodes; o++) {
             int k = d->order[o];
             const c_node *n = &d->nodes[k];
+            if (p->npend[k]) fire_pending(p, k);
+            /* A note-driven source that is idle costs nothing. */
+            if (n->skippable && !p->npend[k] && !n->cls->active(p->states[k])) {
+                if (!p->skipped[k]) {
+                    for (int c = 0; c < n->cls->num_outputs; c++) p->vals[n->out_val + c] = 0.0f;
+                    p->skipped[k] = 1;
+                }
+                continue;
+            }
+            p->skipped[k] = 0;
             /* inputs: sum of wired sources */
             float *sc = &p->scratch[n->in_scratch];
             for (int c = 0; c < n->cls->num_inputs; c++) sc[c] = 0.0f;
@@ -551,6 +615,9 @@ static void p_process(void *u, const float *const *in, float *const *out, int fr
             }
             n->cls->process(p->states[k], (const float *const *)&p->in_ptrs[n->in_scratch],
                             &p->out_ptrs[n->out_val], 1);
+            if (n->audio_mask && p->zone_gain[k] != 1.0f)
+                for (int c = 0; c < n->cls->num_outputs; c++)
+                    if (n->audio_mask & (1u << c)) p->vals[n->out_val + c] *= p->zone_gain[k];
         }
         for (int c = 0; c < nout; c++) out[c][i] = 0.0f;
         for (int w = 0; w < d->num_out_wires; w++)
@@ -558,11 +625,60 @@ static void p_process(void *u, const float *const *in, float *const *out, int fr
     }
 }
 
+/* Fade gain of `x` inside [lo, hi] with `fade`-wide edges; 0 outside.
+ * An edge at the end of the whole scale [lo_all, hi_all] does not fade:
+ * a layer covering velocities up to 1 is at full level at 1. */
+static float zone_fade(float x, float lo, float hi, float fade, float lo_all, float hi_all) {
+    if (x < lo || x > hi) return 0.0f;
+    if (fade <= 0.0f) return 1.0f;
+    float g = lo > lo_all ? (x - lo) / fade : 1.0f;
+    float h = hi < hi_all ? (hi - x) / fade : 1.0f;
+    if (h < g) g = h;
+    return g < 1.0f ? g : 1.0f;
+}
+
+static void node_note_on(patch_inst *p, int k, float f, float v) {
+    const c_node *n = &p->d->nodes[k];
+    p->skipped[k] = 0;
+    n->cls->note_on(p->states[k], f, v);
+}
+
+static void fire_pending(patch_inst *p, int k) {
+    pending_t *q = &p->pend[k * PENDING];
+    for (int i = 0; i < p->npend[k]; ) {
+        if (--q[i].left > 0) { i++; continue; }
+        node_note_on(p, k, q[i].f, q[i].v);
+        q[i] = q[--p->npend[k]];
+    }
+}
+
 static void p_note_on(void *u, float hz, float vel) {
     patch_inst *p = (patch_inst *)u;
     for (int k = 0; k < p->d->num_nodes; k++) {
         const c_node *n = &p->d->nodes[k];
-        if (n->notes && n->cls->note_on) n->cls->note_on(p->states[k], hz, vel);
+        if (!n->notes || !n->cls->note_on) continue;
+        if (!n->has_zone) { node_note_on(p, k, hz, vel); continue; }
+        const bk_note_zone *z = &n->zone;
+        float key = 69.0f + 12.0f * log2f(hz / 440.0f);
+        float g = zone_fade(key, z->key_lo, z->key_hi, z->key_fade, 0.0f, 127.0f) *
+                  zone_fade(vel, z->vel_lo, z->vel_hi, z->vel_fade, 0.0f, 1.0f);
+        if (g <= 0.0f) continue;
+        float f = hz * n->pitch_ratio, v = vel;
+        if (n->polyphonic) v *= g;
+        else p->zone_gain[k] = g;
+        if (p->delay[k] > 0) {
+            pending_t *q = &p->pend[k * PENDING];
+            if (p->npend[k] == PENDING) {            /* full: drop the oldest */
+                memmove(q, q + 1, (PENDING - 1) * sizeof(pending_t));
+                p->npend[k]--;
+            }
+            q[p->npend[k]].f = f;
+            q[p->npend[k]].v = v;
+            q[p->npend[k]].left = p->delay[k];
+            p->npend[k]++;
+        } else {
+            node_note_on(p, k, f, v);
+        }
     }
 }
 
@@ -570,7 +686,14 @@ static void p_note_off(void *u, float hz) {
     patch_inst *p = (patch_inst *)u;
     for (int k = 0; k < p->d->num_nodes; k++) {
         const c_node *n = &p->d->nodes[k];
-        if (n->notes && n->cls->note_off) n->cls->note_off(p->states[k], hz);
+        if (!n->notes) continue;
+        float f = n->has_zone ? hz * n->pitch_ratio : hz;
+        /* a note released before its delayed start never sounds */
+        pending_t *q = &p->pend[k * PENDING];
+        int cancelled = 0;
+        for (int i = 0; i < p->npend[k]; i++)
+            if (bk_same_note(q[i].f, f)) { q[i] = q[--p->npend[k]]; cancelled = 1; break; }
+        if (!cancelled && n->cls->note_off) n->cls->note_off(p->states[k], f);
     }
 }
 
@@ -578,6 +701,7 @@ static int p_active(const void *u) {
     const patch_inst *p = (const patch_inst *)u;
     for (int k = 0; k < p->d->num_nodes; k++) {
         const c_node *n = &p->d->nodes[k];
+        if (p->npend[k]) return 1;
         if (n->cls->active && n->cls->active(p->states[k])) return 1;
     }
     return 0;
@@ -725,6 +849,15 @@ const bk_unit_class *bk_patch_build(bk_patch_builder *b) {
         c_node *n = &d->nodes[k];
         n->cls = b->nodes[k].cls;
         n->notes = b->nodes[k].notes;
+        n->has_zone = b->nodes[k].has_zone;
+        n->zone = b->nodes[k].zone;
+        n->pitch_ratio = n->has_zone
+            ? powf(2.0f, (n->zone.transpose + n->zone.detune / 100.0f) / 12.0f) : 1.0f;
+        n->polyphonic = (n->cls->flags & BK_UNIT_POLYPHONIC) != 0;
+        n->audio_mask = 0;
+        if (n->has_zone && !n->polyphonic)
+            for (int c = 0; c < n->cls->num_outputs && c < 32; c++)
+                if (bk_unit_output(n->cls, c)->kind == BK_PORT_AUDIO) n->audio_mask |= 1u << c;
         n->out_val = nv;   nv += n->cls->num_outputs;
         n->in_scratch = ns; ns += n->cls->num_inputs;
         n->base = nb;      nb += n->cls->num_params;
@@ -751,6 +884,10 @@ const bk_unit_class *bk_patch_build(bk_patch_builder *b) {
             wi++;
         }
         d->nodes[k].wire_count = wi - d->nodes[k].wire_first;
+        /* A note-driven source with nothing wired in makes no sound of
+         * its own once idle, so it can be skipped then. */
+        d->nodes[k].skippable = d->nodes[k].notes && d->nodes[k].cls->active &&
+                                d->nodes[k].wire_count == 0;
     }
     for (int w = 0; w < b->num_wires; w++) {
         const b_wire *bw = &b->wires[w];
