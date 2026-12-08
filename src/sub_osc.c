@@ -154,7 +154,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_sub_osc_process((bk_sub_osc *)u, out[0], n);
 }
 static void  g_note_on(void *u, float hz, float vel) { bk_sub_osc_note_on((bk_sub_osc *)u, hz, vel); }
-static void  g_note_off(void *u, float hz) { (void)hz; bk_sub_osc_note_off((bk_sub_osc *)u); }
+/* Note contract: release only for the note now playing, so a legato
+ * note_on(new) followed by note_off(old) keeps sounding. */
+static void  g_note_off(void *u, float hz) {
+    bk_sub_osc *s = (bk_sub_osc *)u;
+    if (bk_same_note(hz, s->note_freq)) bk_sub_osc_note_off(s);
+}
 
 static int   g_active(const void *u) { return bk_sub_osc_active((const bk_sub_osc *)u); }
 

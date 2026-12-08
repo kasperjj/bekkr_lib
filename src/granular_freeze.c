@@ -115,21 +115,35 @@ float bk_granular_freeze_get_param(const bk_granular_freeze *f, int param) {
     return f->params[param];
 }
 
-void bk_granular_freeze_note_on(bk_granular_freeze *f) {
+/* Freeze and push `freq` onto the held-note stack (-1: anonymous). */
+static void freeze_on(bk_granular_freeze *f, float freq) {
     f->frozen = 1;
     f->capture_pos = f->write;
-    f->held_notes++;
+    if (f->held_notes == BK_GRANULAR_FREEZE_MAX_NOTES) {   /* drop the oldest */
+        for (int i = 1; i < BK_GRANULAR_FREEZE_MAX_NOTES; i++) f->notes[i - 1] = f->notes[i];
+        f->held_notes--;
+    }
+    f->notes[f->held_notes++] = freq;
     /* Clean retrigger. */
     for (int g = 0; g < BK_GRANULAR_NUM_GRAINS; g++) f->grains[g].active = 0;
     f->clock = 0;
 }
 
-void bk_granular_freeze_note_off(bk_granular_freeze *f) {
+/* Remove held entry `i`; unfreeze when none are left. */
+static void freeze_off(bk_granular_freeze *f, int i) {
+    for (int k = i + 1; k < f->held_notes; k++) f->notes[k - 1] = f->notes[k];
     f->held_notes--;
     if (f->held_notes <= 0) {
         f->held_notes = 0;
         f->frozen = 0;
     }
+}
+
+void bk_granular_freeze_note_on(bk_granular_freeze *f) { freeze_on(f, -1.0f); }
+
+void bk_granular_freeze_note_off(bk_granular_freeze *f) {
+    if (f->held_notes > 0) freeze_off(f, f->held_notes - 1);
+    else f->frozen = 0;
 }
 
 int bk_granular_freeze_is_frozen(const bk_granular_freeze *f) {
@@ -217,10 +231,15 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_granular_freeze_process((bk_granular_freeze *)u, in[0], out[0], n);
 }
 static void  g_note_on(void *u, float hz, float vel) {
-    (void)hz; (void)vel;
-    bk_granular_freeze_note_on((bk_granular_freeze *)u);
+    (void)vel;
+    freeze_on((bk_granular_freeze *)u, hz);
 }
-static void  g_note_off(void *u, float hz) { (void)hz; bk_granular_freeze_note_off((bk_granular_freeze *)u); }
+/* Note contract: release only a held note; ignore any other. */
+static void  g_note_off(void *u, float hz) {
+    bk_granular_freeze *f = (bk_granular_freeze *)u;
+    for (int i = f->held_notes - 1; i >= 0; i--)
+        if (bk_same_note(f->notes[i], hz)) { freeze_off(f, i); return; }
+}
 
 static int   g_active(const void *u) { return bk_granular_freeze_active((const bk_granular_freeze *)u); }
 

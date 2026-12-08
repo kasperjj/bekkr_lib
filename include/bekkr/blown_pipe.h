@@ -37,7 +37,8 @@
  * Notes: note_on starts blowing at the new pitch; on a note already
  * sounding it changes pitch legato. note_off stops the breath over
  * ~20 ms and the pipe falls silent (60 dB in 0.15 .. 0.3 s, depending
- * on damping).
+ * on damping). Through the generic class, note_off acts only for the
+ * note now playing; bk_blown_pipe_note_off() stops whatever is playing.
  *
  * Memory: the delay lines live in memory you provide; ask
  * bk_blown_pipe_memory_size() (about 33 KB at 44.1 kHz, enough for

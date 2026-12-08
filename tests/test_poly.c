@@ -1,0 +1,349 @@
+/*
+ * Tests for bk_poly. Allocation is checked exactly with a probe voice
+ * that outputs frequency × 0.001 while sounding and logs its note calls;
+ * a real voice patch then runs through the generic unit contract.
+ */
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "test.h"
+#include "bekkr/bekkr.h"
+
+#define SR 48000.0f
+#define RELEASE_SAMPLES 100
+
+/* ── Probe voice ──────────────────────────────────────────────────── */
+
+typedef struct { float freq; int held, release_left; } probe;
+
+typedef struct { char op; const void *who; float f; } probe_event;
+static probe_event g_log[256];
+static int g_nlog;
+
+static void log_event(char op, const void *who, float f) {
+    if (g_nlog < 256) { g_log[g_nlog].op = op; g_log[g_nlog].who = who; g_log[g_nlog].f = f; g_nlog++; }
+}
+
+static const bk_param_info k_probe_params[1] = {
+    { "level", "Level", "", "Unused.", BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 1.0f, 0, NULL },
+};
+static float g_probe_level;
+
+static bk_status pr_init(const bk_unit_class *c, void *u, float sr, void *m, size_t s) {
+    (void)c; (void)sr; (void)m; (void)s;
+    memset(u, 0, sizeof(probe));
+    return BK_OK;
+}
+static void pr_reset(void *u) { memset(u, 0, sizeof(probe)); }
+static void pr_set(void *u, int p, float v) { (void)u; (void)p; g_probe_level = v; }
+static float pr_get(const void *u, int p) { (void)u; (void)p; return g_probe_level; }
+static void pr_process(void *u, const float *const *in, float *const *out, int n) {
+    probe *p = (probe *)u;
+    (void)in;
+    for (int i = 0; i < n; i++) {
+        out[0][i] = (p->held || p->release_left > 0) ? p->freq * 0.001f : 0.0f;
+        if (!p->held && p->release_left > 0) p->release_left--;
+    }
+}
+static void pr_on(void *u, float f, float v) {
+    probe *p = (probe *)u;
+    (void)v;
+    log_event('+', u, f);
+    p->freq = f;
+    p->held = 1;
+}
+static void pr_off(void *u, float f) {
+    probe *p = (probe *)u;
+    log_event('-', u, f);
+    if (p->held && fabsf(f / p->freq - 1.0f) < 1e-4f) {
+        p->held = 0;
+        p->release_left = RELEASE_SAMPLES;
+    }
+}
+static int pr_active(const void *u) {
+    const probe *p = (const probe *)u;
+    return p->held || p->release_left > 0;
+}
+
+static const bk_unit_class k_probe = {
+    .id = "probe", .name = "Probe", .category = "voice", .description = "Test voice.",
+    .num_inputs = 0, .num_outputs = 1, .num_params = 1, .params = k_probe_params,
+    .state_size = sizeof(probe), .init = pr_init, .reset = pr_reset,
+    .set_param = pr_set, .get_param = pr_get, .process = pr_process,
+    .note_on = pr_on, .note_off = pr_off, .active = pr_active,
+};
+
+typedef struct { const bk_unit_class *cls; void *u; float l[64], r[64]; } rig;
+
+static rig make(int voices) {
+    rig g;
+    g.cls = bk_poly_build(&k_probe, voices, "probe_poly", "Probe Poly");
+    g.u = g.cls ? bk_unit_new(g.cls, SR) : NULL;
+    CHECK(g.u != NULL, "probe poly build");
+    return g;
+}
+static void drop(rig *g) { bk_unit_free(g->u); bk_poly_class_free(g->cls); }
+static void setp(rig *g, bk_poly_param p, float v) { g->cls->set_param(g->u, bk_poly_param_index(g->cls, p), v); }
+
+/* Render n samples; return the last left sample. */
+static float run(rig *g, int n) {
+    float last = 0.0f;
+    while (n > 0) {
+        int k = n < 64 ? n : 64;
+        float *o[2] = { g->l, g->r };
+        g->cls->process(g->u, NULL, o, k);
+        last = g->l[k - 1];
+        n -= k;
+    }
+    return last;
+}
+
+static int near(float a, float b) { return fabsf(a - b) < 1e-5f; }
+
+/* ── Tests ────────────────────────────────────────────────────────── */
+
+static void test_build(void) {
+    CHECK(bk_poly_build(NULL, 4, NULL, NULL) == NULL, "null voice");
+    CHECK(bk_poly_build(&k_probe, 0, NULL, NULL) == NULL, "zero voices");
+    CHECK(bk_poly_build(&k_probe, BK_POLY_MAX_VOICES + 1, NULL, NULL) == NULL, "too many voices");
+    CHECK(bk_poly_build(&bk_plate_class, 4, NULL, NULL) == NULL, "voice without notes");
+    const bk_unit_class *c = bk_poly_build(&k_probe, 6, NULL, NULL);
+    CHECK(c && c->num_params == 1 + BK_POLY_NUM_PARAMS && c->num_outputs == 2, "poly shape");
+    CHECK(c && strcmp(c->params[0].id, "level") == 0, "voice params first");
+    CHECK(c && bk_poly_param_index(c, BK_POLY_VOICES) == 1 && c->params[1].max == 6.0f &&
+          c->params[1].def == 6.0f, "voices param sized to the build");
+    CHECK(bk_poly_param_index(&bk_osc_class, BK_POLY_MODE) == -1, "not a poly");
+    bk_poly_class_free(c);
+}
+
+static void test_allocation(void) {
+    rig g = make(4);
+    if (!g.u) return;
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    g.cls->note_on(g.u, 300.0f, 1.0f);
+    CHECK(near(run(&g, 10), 0.6f), "three notes sum");
+    CHECK(near(g.r[9], 0.6f), "centred voices on both sides");
+    CHECK(bk_poly_voices_sounding(g.u) == 3, "three voices");
+    g.cls->note_off(g.u, 200.0f);
+    CHECK(near(run(&g, 10), 0.6f), "released note rings on");
+    CHECK(near(run(&g, RELEASE_SAMPLES + 64), 0.4f), "released note ends");
+    CHECK(bk_poly_voices_sounding(g.u) == 2, "voice freed");
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    CHECK(near(run(&g, 10), 0.4f) && bk_poly_voices_sounding(g.u) == 2, "same note reuses its voice");
+    bk_poly_all_notes_off(g.u);
+    run(&g, RELEASE_SAMPLES + 64);
+    CHECK(bk_poly_voices_sounding(g.u) == 0 && !g.cls->active(g.u), "all notes off");
+    drop(&g);
+}
+
+static void test_stealing(void) {
+    /* released first */
+    rig g = make(2);
+    if (!g.u) return;
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    g.cls->note_off(g.u, 100.0f);
+    g.cls->note_on(g.u, 300.0f, 1.0f);
+    CHECK(near(run(&g, 10), 0.5f), "steal released first: %g", g.l[9]);
+    drop(&g);
+
+    /* oldest, both held */
+    g = make(2);
+    if (!g.u) return;
+    setp(&g, BK_POLY_STEAL, BK_POLY_STEAL_OLDEST);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    g.cls->note_on(g.u, 300.0f, 1.0f);
+    CHECK(near(run(&g, 10), 0.4f), "steal oldest: %g", g.l[9]);
+    drop(&g);
+
+    /* quietest */
+    g = make(2);
+    if (!g.u) return;
+    setp(&g, BK_POLY_STEAL, BK_POLY_STEAL_QUIETEST);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    run(&g, 64);
+    g.cls->note_on(g.u, 300.0f, 1.0f);
+    CHECK(near(run(&g, 10), 0.5f), "steal quietest: %g", g.l[9]);
+    drop(&g);
+
+    /* none */
+    g = make(2);
+    if (!g.u) return;
+    setp(&g, BK_POLY_STEAL, BK_POLY_STEAL_NONE);
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    g.cls->note_on(g.u, 300.0f, 1.0f);
+    CHECK(near(run(&g, 10), 0.3f), "no stealing drops the note: %g", g.l[9]);
+    drop(&g);
+
+    /* voices param limits polyphony */
+    g = make(8);
+    if (!g.u) return;
+    setp(&g, BK_POLY_VOICES, 2);
+    for (int i = 1; i <= 4; i++) g.cls->note_on(g.u, 100.0f * (float)i, 1.0f);
+    CHECK(bk_poly_voices_sounding(g.u) == 2, "voices param caps polyphony");
+    drop(&g);
+}
+
+static void test_mono(void) {
+    rig g = make(4);
+    if (!g.u) return;
+    setp(&g, BK_POLY_MODE, BK_POLY_MODE_MONO);
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    CHECK(near(run(&g, 10), 0.2f) && bk_poly_voices_sounding(g.u) == 1, "mono plays last");
+    g_nlog = 0;
+    g.cls->note_off(g.u, 200.0f);
+    CHECK(near(run(&g, 10), 0.1f), "mono falls back to held note");
+    CHECK(g_nlog == 2 && g_log[0].op == '-' && g_log[1].op == '+' && g_log[1].f == 100.0f,
+          "mono retriggers: off then on");
+    g.cls->note_off(g.u, 100.0f);
+    CHECK(near(run(&g, RELEASE_SAMPLES + 64), 0.0f), "mono releases");
+
+    setp(&g, BK_POLY_PRIORITY, BK_POLY_PRIORITY_LOW);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    g.cls->note_on(g.u, 300.0f, 1.0f);
+    CHECK(near(run(&g, 10), 0.1f), "low priority");
+    setp(&g, BK_POLY_PRIORITY, BK_POLY_PRIORITY_HIGH);
+    CHECK(near(run(&g, 10), 0.3f), "high priority");
+    drop(&g);
+
+    g = make(4);
+    if (!g.u) return;
+    setp(&g, BK_POLY_MODE, BK_POLY_MODE_LEGATO);
+    g.cls->note_on(g.u, 100.0f, 1.0f);
+    g_nlog = 0;
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    CHECK(g_nlog == 2 && g_log[0].op == '+' && g_log[0].f == 200.0f && g_log[1].op == '-' &&
+          g_log[1].f == 100.0f, "legato: new note on before old note off");
+    CHECK(near(run(&g, 10), 0.2f), "legato sounds new note");
+    drop(&g);
+}
+
+static void test_unison(void) {
+    rig g = make(6);
+    if (!g.u) return;
+    setp(&g, BK_POLY_UNISON, 3);
+    setp(&g, BK_POLY_UNISON_DETUNE, 100.0f);
+    setp(&g, BK_POLY_UNISON_SPREAD, 1.0f);
+    g.cls->note_on(g.u, 200.0f, 1.0f);
+    run(&g, 10);
+    float lo = 200.0f * powf(2.0f, -50.0f / 1200.0f), hi = 200.0f * powf(2.0f, 50.0f / 1200.0f);
+    float norm = 1.0f / sqrtf(3.0f);
+    CHECK(near(g.l[9], (lo + 200.0f) * 0.001f * norm), "unison left: %g", g.l[9]);
+    CHECK(near(g.r[9], (hi + 200.0f) * 0.001f * norm), "unison right: %g", g.r[9]);
+    CHECK(bk_poly_voices_sounding(g.u) == 3, "three unison voices");
+    g.cls->note_on(g.u, 300.0f, 1.0f);
+    g.cls->note_on(g.u, 400.0f, 1.0f);   /* 6 voices / 3 = 2 notes: steals */
+    CHECK(bk_poly_voices_sounding(g.u) == 6, "two unison notes fill six voices");
+    g.cls->note_off(g.u, 400.0f);
+    run(&g, RELEASE_SAMPLES + 64);
+    CHECK(bk_poly_voices_sounding(g.u) == 3, "unison note releases all its voices");
+    drop(&g);
+}
+
+static void test_chords(void) {
+    rig g = make(8);
+    if (!g.u) return;
+    const float c1[3] = { 100.0f, 125.0f, 150.0f };
+    const float c2[3] = { 100.0f, 133.0f, 167.0f };
+    const float c3[2] = { 90.0f, 120.0f };
+    bk_poly_set_chord(g.u, c1, 3, 1.0f);
+    CHECK(near(run(&g, 10), 0.375f), "first chord");
+    g_nlog = 0;
+    bk_poly_set_chord(g.u, c2, 3, 1.0f);
+    CHECK(near(run(&g, 10), 0.4f), "second chord: %g", g.l[9]);
+    int touched_100 = 0, ok_order = 1;
+    for (int i = 0; i < g_nlog; i++) {
+        if (g_log[i].f == 100.0f) touched_100 = 1;
+        if (g_log[i].op == '-' && (i == 0 || g_log[i - 1].op != '+' || g_log[i - 1].who != g_log[i].who))
+            ok_order = 0;
+    }
+    CHECK(!touched_100, "common tone stays");
+    CHECK(g_nlog == 4 && ok_order, "moving voices slide (on before off): %d events", g_nlog);
+    CHECK(bk_poly_voices_sounding(g.u) == 3, "chord keeps its voices");
+    bk_poly_set_chord(g.u, c3, 2, 1.0f);
+    run(&g, RELEASE_SAMPLES + 64);
+    CHECK(near(g.l[63], 0.21f) && bk_poly_voices_sounding(g.u) == 2, "smaller chord releases one");
+    bk_poly_set_chord(g.u, NULL, 0, 1.0f);
+    run(&g, RELEASE_SAMPLES + 64);
+    CHECK(bk_poly_voices_sounding(g.u) == 0, "empty chord releases all");
+    drop(&g);
+}
+
+/* A real voice: oscillator through an ADSR-driven VCA, made polyphonic,
+ * then followed by a reverb in an outer patch. */
+static void test_real_voice(void) {
+    bk_patch_builder *b = bk_patch_builder_new("simple_voice", "Simple Voice");
+    int osc = bk_patch_add(b, &bk_osc_class, "osc");
+    int env = bk_patch_add(b, &bk_env_adsr_class, "env");
+    int vca = bk_patch_add(b, &bk_vca_class, "vca");
+    bk_patch_set(b, osc, BK_OSC_WAVEFORM, BK_OSC_SAW);
+    bk_patch_set(b, env, BK_ENV_ADSR_RELEASE, 0.1f);
+    bk_patch_set(b, vca, BK_VCA_GAIN, 0.0f);
+    bk_patch_connect(b, osc, 0, vca, 0);
+    bk_patch_connect(b, vca, 0, BK_PATCH_IO, bk_patch_add_output(b, "out", "Out"));
+    bk_patch_modulate(b, env, 0, vca, BK_VCA_GAIN, 1.0f);
+    bk_patch_expose(b, "release", "Release", env, BK_ENV_ADSR_RELEASE);
+    const bk_unit_class *voice = bk_patch_build(b);
+    CHECK(voice != NULL, "voice build");
+    if (!voice) { bk_patch_builder_free(b); return; }
+
+    const bk_unit_class *poly = bk_poly_build(voice, 8, "simple_poly", "Simple Poly");
+    CHECK(poly != NULL, "poly of a patch");
+    if (!poly) { bk_patch_class_free(voice); return; }
+    bk_test_unit_class(poly);
+
+    void *s = bk_unit_new(poly, SR);
+    static float l[4800], r[4800];
+    float *o[2] = { l, r };
+    poly->note_on(s, 220.0f, 1.0f);
+    poly->note_on(s, 277.2f, 1.0f);
+    poly->note_on(s, 329.6f, 1.0f);
+    poly->process(s, NULL, o, 4800);
+    float peak = 0.0f;
+    for (int i = 0; i < 4800; i++) peak = fmaxf(peak, fabsf(l[i]));
+    CHECK(peak > 0.1f && peak < 4.0f, "chord sounds: %g", peak);
+    CHECK(bk_poly_voices_sounding(s) == 3, "three voices running");
+    poly->note_off(s, 220.0f);
+    poly->note_off(s, 277.2f);
+    poly->note_off(s, 329.6f);
+    for (int k = 0; k < 10; k++) poly->process(s, NULL, o, 4800);
+    CHECK(bk_poly_voices_sounding(s) == 0 && !poly->active(s), "voices stop after release");
+    bk_unit_free(s);
+
+    /* poly → plate inside a patch: effects after the poly */
+    b = bk_patch_builder_new("synth", "Synth");
+    int pn = bk_patch_add(b, poly, "voices");
+    int pl = bk_patch_add(b, &bk_plate_class, "plate");
+    bk_patch_connect(b, pn, 0, pl, 0);
+    bk_patch_connect(b, pn, 1, pl, 1);
+    bk_patch_connect(b, pl, 0, BK_PATCH_IO, bk_patch_add_output(b, "out_left", "Out L"));
+    bk_patch_connect(b, pl, 1, BK_PATCH_IO, bk_patch_add_output(b, "out_right", "Out R"));
+    const bk_unit_class *synth = bk_patch_build(b);
+    CHECK(synth != NULL, "synth build");
+    if (synth) {
+        CHECK(synth->note_on != NULL, "notes reach the poly through the patch");
+        bk_test_unit_class(synth);
+        bk_patch_class_free(synth);
+    } else {
+        bk_patch_builder_free(b);
+    }
+    bk_poly_class_free(poly);
+    bk_patch_class_free(voice);
+}
+
+void test_poly(void) {
+    test_build();
+    test_allocation();
+    test_stealing();
+    test_mono();
+    test_unison();
+    test_chords();
+    test_real_voice();
+}

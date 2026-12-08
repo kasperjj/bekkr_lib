@@ -72,7 +72,8 @@ float bk_env_adsr_get_param(const bk_env_adsr *e, int param);
  * and note_off; `velocity` 0 .. 1. */
 void  bk_env_adsr_note_on(bk_env_adsr *e, float frequency, float velocity);
 /* Release that note; the gate closes when no note is held. A frequency
- * that matches no held note closes the gate. */
+ * that matches no held note is ignored (use _gate(0) to force a
+ * release). */
 void  bk_env_adsr_note_off(bk_env_adsr *e, float frequency);
 /* Gate without note tracking: on opens, off closes and forgets held
  * notes. */

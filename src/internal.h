@@ -24,6 +24,14 @@ static inline double bk_clampd(double x, double lo, double hi) {
     return x < lo ? lo : (x > hi ? hi : x);
 }
 
+/* Note contract (see bk_unit_class.note_off): nonzero when frequencies
+ * `a` and `b` name the same note, within a relative 1e-4. */
+static inline int bk_same_note(double a, double b) {
+    if (a == b) return 1;
+    if (!(b != 0.0)) return 0;
+    return fabs(a / b - 1.0) < 1e-4;
+}
+
 /* Clamp `v` into a param's range, rounding for discrete types. */
 float bk_param_sanitize(const bk_param_info *info, float v);
 

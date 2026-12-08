@@ -15,8 +15,10 @@
  *
  * Notes: bk_granular_freeze_note_on() freezes, note_off() releases.
  * Several held notes are counted; the freeze ends with the last release.
- * The note's frequency and velocity are ignored. Each note-on recaptures
- * and restarts the grain stream.
+ * Each note-on recaptures and restarts the grain stream (retrigger).
+ * Through the generic class the frequency only identifies the note:
+ * note_off releases that held note and is ignored for any other, so
+ * overlapping (legato) notes keep the freeze. Velocity is ignored.
  *
  * Topology: 2 s ring buffer, recording only while not frozen. Up to 16
  * Hann-windowed, Hermite-read grains spawn while frozen, from a window
@@ -56,6 +58,10 @@ typedef enum bk_granular_freeze_param {
     BK_GRANULAR_FREEZE_NUM_PARAMS
 } bk_granular_freeze_param;
 
+/* Held notes tracked for the generic note_off (the oldest is dropped
+ * beyond this). */
+#define BK_GRANULAR_FREEZE_MAX_NOTES 16
+
 typedef struct bk_granular_freeze {
     float  params[BK_GRANULAR_FREEZE_NUM_PARAMS];
     double sample_rate;
@@ -73,7 +79,8 @@ typedef struct bk_granular_freeze {
     bk_granular_grain grains[BK_GRANULAR_NUM_GRAINS];
     int    frozen;
     int    capture_pos;
-    int    held_notes;
+    int    held_notes;   /* entries in notes[] */
+    float  notes[BK_GRANULAR_FREEZE_MAX_NOTES];   /* held note frequencies */
     uint32_t seed, rng;
 } bk_granular_freeze;
 
@@ -89,7 +96,8 @@ void  bk_granular_freeze_set_param(bk_granular_freeze *f, int param, float value
 float bk_granular_freeze_get_param(const bk_granular_freeze *f, int param);
 /* Capture the last second and hold it (counts held notes). */
 void  bk_granular_freeze_note_on(bk_granular_freeze *f);
-/* Release one held note; the freeze ends when none are left. */
+/* Release the most recent held note; the freeze ends when none are
+ * left. */
 void  bk_granular_freeze_note_off(bk_granular_freeze *f);
 /* 1 while frozen. */
 int   bk_granular_freeze_is_frozen(const bk_granular_freeze *f);

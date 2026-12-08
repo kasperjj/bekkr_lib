@@ -764,7 +764,7 @@ const bk_unit_class *bk_patch_build(bk_patch_builder *b) {
         if (d->nodes[k].notes) any_notes = 1;
         if (c->active) any_active = 1;
         if (c->seed) any_seed = 1;
-        flags |= c->flags & BK_UNIT_SELF_NOISE;
+        flags |= c->flags & (BK_UNIT_SELF_NOISE | BK_UNIT_POLYPHONIC);
     }
     bk_unit_class *c = &d->cls;
     c->id = d->id;

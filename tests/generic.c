@@ -255,6 +255,66 @@ static void check_notes(const bk_unit_class *cls, void *u, float sr) {
     io_free(&b);
 }
 
+/* Note contract (see bk_unit_class.note_off): a note_off for a note
+ * that is not playing is ignored. Plays `n` events on a fresh unit at
+ * default params, rendering a segment after each, and fills `out` with
+ * all output channels of all segments. Events: hz > 0 is note_on(hz),
+ * hz < 0 is note_off(-hz). */
+#define NC_SEGMENTS 4
+static void note_script(const bk_unit_class *cls, void *u, const float *ev, int n,
+                        io_bufs *b, float *out) {
+    for (int i = 0; i < cls->num_params; i++) cls->set_param(u, i, cls->params[i].def);
+    if (cls->seed) cls->seed(u, 0u);
+    cls->reset(u);
+    g_rng = 777u;
+    int pos = 0;
+    for (int e = 0; e < NC_SEGMENTS; e++) {
+        if (e < n) {
+            if (ev[e] > 0.0f) cls->note_on(u, ev[e], 0.8f);
+            else if (ev[e] < 0.0f && cls->note_off) cls->note_off(u, -ev[e]);
+        }
+        for (int c = 0; c < BK_TEST_MAX_PORTS; c++)
+            for (int i = 0; i < b->frames; i++) b->in[c][i] = 0.5f * bk_test_noise();
+        run(cls, u, b);
+        for (int c = 0; c < cls->num_outputs; c++) {
+            memcpy(out + pos, b->out[c], (size_t)b->frames * sizeof(float));
+            pos += b->frames;
+        }
+    }
+}
+
+static void check_note_contract(const bk_unit_class *cls, void *u, float sr) {
+    if (!cls->note_on || !cls->note_off) return;
+    io_bufs b = io_alloc((int)(sr / 16));
+    size_t len = (size_t)NC_SEGMENTS * (size_t)cls->num_outputs * (size_t)b.frames;
+    float *x = (float *)calloc(len, sizeof(float)), *y = (float *)calloc(len, sizeof(float));
+    unsigned int saved_rng = g_rng;
+
+    /* (a) note_off for a note that is not playing changes nothing. */
+    const float a1[] = { 220.0f, 0.0f, 0.0f, 0.0f };
+    const float a2[] = { 220.0f, -330.0f, 0.0f, 0.0f };
+    note_script(cls, u, a1, 4, &b, x);
+    note_script(cls, u, a2, 4, &b, y);
+    CHECK(memcmp(x, y, len * sizeof(float)) == 0,
+          "%s @ %.0f: note_off(330) must not release note 220", cls->id, sr);
+
+    /* (b) legato: note_on(new), then note_off(old) keeps the new note.
+     * Polyphonic units legitimately release the old voice instead. */
+    if (!(cls->flags & BK_UNIT_POLYPHONIC)) {
+        const float b1[] = { 220.0f, 330.0f, 0.0f, 0.0f };
+        const float b2[] = { 220.0f, 330.0f, -220.0f, 0.0f };
+        note_script(cls, u, b1, 4, &b, x);
+        note_script(cls, u, b2, 4, &b, y);
+        CHECK(memcmp(x, y, len * sizeof(float)) == 0,
+              "%s @ %.0f: legato note_off(220) must not release note 330", cls->id, sr);
+    }
+
+    g_rng = saved_rng;
+    free(x);
+    free(y);
+    io_free(&b);
+}
+
 /* A unit reporting activity must go idle after its notes end. */
 static void check_active(const bk_unit_class *cls, void *u, float sr) {
     if (!cls->active) return;
@@ -322,6 +382,7 @@ void bk_test_unit_class(const bk_unit_class *cls) {
         check_stability(cls, u, sr);
         check_reset(cls, u);
         check_notes(cls, u, sr);
+        check_note_contract(cls, u, sr);
         check_seed(cls, u, sr);
         if (r == 1) check_active(cls, u, sr);
         check_memory_errors(cls, sr);

@@ -17,7 +17,10 @@
  * The phase only advances while the envelope is open.
  *
  * Notes are monophonic: note_on retunes (gliding if glide > 0) and opens
- * the envelope, note_off closes it. Velocity is ignored.
+ * the envelope; a note_on while a note is held only changes pitch
+ * (legato, no retrigger). Through the generic class, note_off closes
+ * the envelope only for the note now playing; bk_sub_osc_note_off()
+ * closes it whatever is playing. Velocity is ignored.
  *
  * References:
  *   V. Välimäki and A. Huovilainen, "Antialiasing oscillators in

@@ -27,7 +27,9 @@
  * Notes: note_on starts bowing at the new pitch; on a note already
  * sounding it changes pitch legato, keeping the string's motion.
  * note_off eases the bow off over ~30 ms and the string is damped
- * (60 dB in 0.2 .. 0.35 s depending on damping).
+ * (60 dB in 0.2 .. 0.35 s depending on damping). Through the generic
+ * class, note_off acts only for the note now playing;
+ * bk_bowed_string_note_off() lifts the bow whatever is playing.
  *
  * Memory: the delay lines live in memory you provide; ask
  * bk_bowed_string_memory_size() (about 33 KB at 44.1 kHz, enough for

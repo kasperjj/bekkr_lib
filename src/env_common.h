@@ -24,7 +24,7 @@
  *
  * Gate: note_on/note_off keep a small stack of held notes, so legato
  * playing can tell an overlapping note from a fresh one. The gate is on
- * while any note is held.
+ * while any note is held; a note_off for a note not held is ignored.
  */
 #ifndef BEKKR_ENV_COMMON_H
 #define BEKKR_ENV_COMMON_H
@@ -161,13 +161,10 @@ static inline void dsp_env_note_on(dsp_env *e, float freq, float velocity) {
 static inline void dsp_env_note_off(dsp_env *e, float freq) {
     int found = -1;
     for (int i = e->held - 1; i >= 0; i--)
-        if (e->notes[i] == freq) { found = i; break; }
-    if (found < 0) {
-        e->held = 0;   /* unknown note: simply release */
-    } else {
-        for (int i = found + 1; i < e->held; i++) e->notes[i - 1] = e->notes[i];
-        e->held--;
-    }
+        if (bk_same_note(e->notes[i], freq)) { found = i; break; }
+    if (found < 0) return;   /* not a held note: ignore (note contract) */
+    for (int i = found + 1; i < e->held; i++) e->notes[i - 1] = e->notes[i];
+    e->held--;
     if (e->held == 0) dsp_env_gate_off(e);
 }
 

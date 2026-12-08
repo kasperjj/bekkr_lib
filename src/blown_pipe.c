@@ -250,7 +250,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_blown_pipe_process((bk_blown_pipe *)u, out[0], n);
 }
 static void  g_note_on(void *u, float hz, float vel) { bk_blown_pipe_note_on((bk_blown_pipe *)u, hz, vel); }
-static void  g_note_off(void *u, float hz) { (void)hz; bk_blown_pipe_note_off((bk_blown_pipe *)u); }
+/* Note contract: release only for the note now playing, so a legato
+ * note_on(new) followed by note_off(old) keeps sounding. */
+static void  g_note_off(void *u, float hz) {
+    bk_blown_pipe *p = (bk_blown_pipe *)u;
+    if (bk_same_note(hz, p->note_freq)) bk_blown_pipe_note_off(p);
+}
 static void  g_seed(void *u, uint32_t seed) { bk_blown_pipe_seed((bk_blown_pipe *)u, seed); }
 
 static int   g_active(const void *u) { return bk_blown_pipe_active((const bk_blown_pipe *)u); }

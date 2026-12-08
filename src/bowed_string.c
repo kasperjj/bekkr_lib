@@ -271,7 +271,12 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_bowed_string_process((bk_bowed_string *)u, out[0], n);
 }
 static void  g_note_on(void *u, float hz, float vel) { bk_bowed_string_note_on((bk_bowed_string *)u, hz, vel); }
-static void  g_note_off(void *u, float hz) { (void)hz; bk_bowed_string_note_off((bk_bowed_string *)u); }
+/* Note contract: release only for the note now playing, so a legato
+ * note_on(new) followed by note_off(old) keeps sounding. */
+static void  g_note_off(void *u, float hz) {
+    bk_bowed_string *s = (bk_bowed_string *)u;
+    if (bk_same_note(hz, s->note_freq)) bk_bowed_string_note_off(s);
+}
 
 static int   g_active(const void *u) { return bk_bowed_string_active((const bk_bowed_string *)u); }
 

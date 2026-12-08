@@ -136,6 +136,10 @@ typedef struct bk_port_info {
 /* The unit makes sound of its own even when its input is silent (e.g.
  * crackle, hiss), so "silence in, silence out" does not hold. */
 #define BK_UNIT_SELF_NOISE 0x1u
+/* The unit plays several notes at once (e.g. a bk_poly): note_off(f)
+ * releases note f while other held notes keep sounding, so the
+ * one-note-at-a-time legato rule of the note contract does not apply. */
+#define BK_UNIT_POLYPHONIC 0x2u
 
 /* ── Unit class: self-description + generic interface ─────────────────
  *
@@ -187,10 +191,32 @@ typedef struct bk_unit_class {
 
     /* Optional note input; NULL when the unit takes no notes. Pitched
      * voices start (or glide to) `frequency` Hz; percussion ignores the
-     * frequency and fires. `velocity` is 0 .. 1. note_off names the
-     * released note's frequency: polyphonic units release that note,
-     * monophonic ones may release only if it is the sounding note or
-     * simply release. Envelopes treat note_on/note_off as their gate. */
+     * frequency and fires. `velocity` is 0 .. 1. Envelopes treat
+     * note_on/note_off as their gate.
+     *
+     * Note contract, which every unit keeps and hosts (bk_poly) rely on:
+     *  1. note_on(f, v) starts note f. A unit that plays one note at a
+     *     time moves to f if another note is held (retriggering or
+     *     gliding legato, as the unit or its params decide), and f
+     *     becomes the current note.
+     *  2. note_off(f) releases note f only if f is the current (held)
+     *     note, matched within a relative 1e-4 (|a/b − 1| < 1e-4); a
+     *     note_off for any other frequency is ignored. Units that keep a
+     *     stack of held notes (envelopes, granular_freeze) remove f and
+     *     release when no note is left held.
+     *  3. So a host can rely on two transitions: retrigger is
+     *     note_off(old) then note_on(new); legato is note_on(new) then
+     *     note_off(old), and that late note_off(old) never releases the
+     *     new note.
+     *  4. Units without a sustain phase (drums, decaying voices, AD
+     *     envelopes) may ignore note_off or leave it NULL.
+     *  5. Units flagged BK_UNIT_POLYPHONIC play many notes at once:
+     *     note_off(f) releases the voice playing f (and is ignored if
+     *     none is), while other notes keep sounding; rules 1 and 3's
+     *     one-note legato do not apply to them.
+     * A unit's typed bk_<id>_note_off() without a frequency, where it
+     * exists, releases whatever is playing; the class hook adds the
+     * frequency check. */
     void  (*note_on)(void *unit, float frequency, float velocity);
     void  (*note_off)(void *unit, float frequency);
 
