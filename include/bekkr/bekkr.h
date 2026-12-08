@@ -58,6 +58,7 @@
 #include "bekkr/noise_walk.h"
 #include "bekkr/osc.h"
 #include "bekkr/parametric_eq.h"
+#include "bekkr/patch.h"
 #include "bekkr/phase_distortion.h"
 #include "bekkr/phaser.h"
 #include "bekkr/pitch_sequencer.h"

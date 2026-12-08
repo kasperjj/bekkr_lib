@@ -137,7 +137,8 @@ void bk_phase_distortion_process(bk_phase_distortion *o, float *out, int frames)
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_phase_distortion_init((bk_phase_distortion *)u, sr);
 }

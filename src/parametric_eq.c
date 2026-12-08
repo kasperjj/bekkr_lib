@@ -136,7 +136,8 @@ void bk_parametric_eq_stereo_process(bk_parametric_eq_stereo *e,
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status gm_init(void *u, float sr, void *mem, size_t size) {
+static bk_status gm_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_parametric_eq_init((bk_parametric_eq *)u, sr);
 }
@@ -149,7 +150,8 @@ static void  gm_process(void *u, const float *const *in, float *const *out, int 
     bk_parametric_eq_process((bk_parametric_eq *)u, in[0], out[0], n);
 }
 
-static bk_status gs_init(void *u, float sr, void *mem, size_t size) {
+static bk_status gs_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_parametric_eq_stereo_init((bk_parametric_eq_stereo *)u, sr);
 }

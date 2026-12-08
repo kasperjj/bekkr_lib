@@ -181,7 +181,9 @@ void bk_granular_scrub_process(bk_granular_scrub *s, const float *in, float *out
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) { (void)cls; return bk_granular_scrub_memory_size(sr); }
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_granular_scrub_init((bk_granular_scrub *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_granular_scrub_reset((bk_granular_scrub *)u); }
@@ -211,7 +213,7 @@ const bk_unit_class bk_granular_scrub_class = {
     .num_params = BK_GRANULAR_SCRUB_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_granular_scrub),
-    .memory_size = bk_granular_scrub_memory_size,
+    .memory_size = g_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,

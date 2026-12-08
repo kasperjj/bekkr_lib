@@ -173,7 +173,8 @@ static const bk_port_info k_outputs[1] = {
     { "out", "Out", "", "The random value, -1 .. 1.", BK_PORT_CONTROL, -1.0f, 1.0f },
 };
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_random_lfo_init((bk_random_lfo *)u, sr);
 }

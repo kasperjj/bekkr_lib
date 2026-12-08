@@ -134,7 +134,8 @@ void bk_formant_osc_process(bk_formant_osc *f, float *out, int frames) {
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_formant_osc_init((bk_formant_osc *)u, sr);
 }

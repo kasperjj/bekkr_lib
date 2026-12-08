@@ -136,7 +136,8 @@ void bk_transient_shaper_process(bk_transient_shaper *t, const float *in, float 
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_transient_shaper_init((bk_transient_shaper *)u, sr);
 }

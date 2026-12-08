@@ -122,7 +122,9 @@ void bk_chorus_process(bk_chorus *c, const float *in_l, const float *in_r,
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) { (void)cls; return bk_chorus_memory_size(sr); }
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_chorus_init((bk_chorus *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_chorus_reset((bk_chorus *)u); }
@@ -145,7 +147,7 @@ const bk_unit_class bk_chorus_class = {
     .num_params = BK_CHORUS_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_chorus),
-    .memory_size = bk_chorus_memory_size,
+    .memory_size = g_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,

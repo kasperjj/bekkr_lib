@@ -75,7 +75,8 @@ void bk_mod_invert_process(bk_mod_invert *m, const float *in, float *out, int fr
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_mod_invert_init((bk_mod_invert *)u, sr);
 }

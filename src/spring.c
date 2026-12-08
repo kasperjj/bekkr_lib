@@ -153,7 +153,9 @@ void bk_spring_process(bk_spring *s, const float *in_l, const float *in_r,
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) { (void)cls; return bk_spring_memory_size(sr); }
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_spring_init((bk_spring *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_spring_reset((bk_spring *)u); }
@@ -176,7 +178,7 @@ const bk_unit_class bk_spring_class = {
     .num_params = BK_SPRING_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_spring),
-    .memory_size = bk_spring_memory_size,
+    .memory_size = g_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,

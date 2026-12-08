@@ -125,7 +125,9 @@ void bk_stereo_spread_process(bk_stereo_spread *s, const float *in_l, const floa
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) { (void)cls; return bk_stereo_spread_memory_size(sr); }
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_stereo_spread_init((bk_stereo_spread *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_stereo_spread_reset((bk_stereo_spread *)u); }
@@ -154,7 +156,7 @@ const bk_unit_class bk_stereo_spread_class = {
     .num_params = BK_STEREO_SPREAD_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_stereo_spread),
-    .memory_size = bk_stereo_spread_memory_size,
+    .memory_size = g_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,

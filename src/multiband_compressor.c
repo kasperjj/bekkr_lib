@@ -130,7 +130,8 @@ void bk_multiband_compressor_process(bk_multiband_compressor *c, const float *in
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_multiband_compressor_init((bk_multiband_compressor *)u, sr);
 }

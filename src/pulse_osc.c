@@ -102,7 +102,8 @@ void bk_pulse_osc_process(bk_pulse_osc *o, float *out, int frames) {
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_pulse_osc_init((bk_pulse_osc *)u, sr);
 }

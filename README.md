@@ -87,28 +87,70 @@ c->process(u, inputs, outputs, frames);
 bk_unit_free(u);
 ```
 
+### Modulation and patches
+
+Control units (envelopes, LFOs, sequencers, random and chaotic sources)
+run at the audio rate like everything else and declare their outputs'
+ranges. `bk_param_modulate()` applies a control value to any param along
+the param's own curve, so a depth of 0.5 on a log cutoff sweeps five
+octaves.
+
+`bk_patch` wires units into a new unit: audio connections between ports,
+modulation connections from any output to any param, chosen params
+exposed. The result is an ordinary `bk_unit_class`, so patches nest and
+work anywhere a unit does:
+
+```c
+bk_patch_builder *b = bk_patch_builder_new("acid", "Acid Voice");
+int osc  = bk_patch_add(b, &bk_saw_stack_class, "osc");
+int fenv = bk_patch_add(b, &bk_env_adsr_class,  "filter_env");
+int aenv = bk_patch_add(b, &bk_env_adsr_class,  "amp_env");
+int filt = bk_patch_add(b, &bk_ladder_class,    "filter");
+int vca  = bk_patch_add(b, &bk_vca_class,       "vca");
+int out  = bk_patch_add_output(b, "out", "Out");
+bk_patch_set(b, filt, BK_LADDER_CUTOFF, 200.0f);
+bk_patch_set(b, vca, BK_VCA_GAIN, 0.0f);
+bk_patch_connect(b, osc, 0, filt, 0);
+bk_patch_connect(b, filt, 0, vca, 0);
+bk_patch_connect(b, vca, 0, BK_PATCH_IO, out);
+bk_patch_modulate(b, fenv, 0, filt, BK_LADDER_CUTOFF, 0.5f);
+bk_patch_modulate(b, aenv, 0, vca, BK_VCA_GAIN, 1.0f);
+bk_patch_expose(b, "cutoff", "Cutoff", filt, BK_LADDER_CUTOFF);
+const bk_unit_class *acid = bk_patch_build(b);
+
+void *voice = bk_unit_new(acid, 48000.0f);
+acid->note_on(voice, bk_note_to_hz(45), 1.0f);
+```
+
+Patches run sample by sample in dependency order, so modulation is exact
+at the audio rate; a loop is delayed by one sample. Every unit skips work
+when a param is set to the value it already has, which keeps per-sample
+modulation cheap: the voice above costs about 5% more than its units run
+alone.
+
 ## Units
 
-74 units. Each links to its entry in the generated parameter reference,
+91 units. Each links to its entry in the generated parameter reference,
 [docs/units.md](docs/units.md).
 
 | Category | Units |
 |---|---|
-| oscillator | [`additive`](docs/units.md#additive), [`formant_osc`](docs/units.md#formant_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`sub_osc`](docs/units.md#sub_osc), [`saw_stack`](docs/units.md#saw_stack) |
-| voice | [`blown_pipe`](docs/units.md#blown_pipe), [`bowed_string`](docs/units.md#bowed_string), [`fm_voice`](docs/units.md#fm_voice), [`plucked_string`](docs/units.md#plucked_string) |
-| drum | [`clap`](docs/units.md#clap), [`hat`](docs/units.md#hat), [`kick`](docs/units.md#kick), [`rim`](docs/units.md#rim), [`snare`](docs/units.md#snare) |
-| filter | [`comb_resonator`](docs/units.md#comb_resonator), [`dj_filter`](docs/units.md#dj_filter), [`filter_bank`](docs/units.md#filter_bank), [`formant_filter`](docs/units.md#formant_filter), [`ladder`](docs/units.md#ladder), [`lowpass_gate`](docs/units.md#lowpass_gate), [`svf`](docs/units.md#svf), [`vocoder`](docs/units.md#vocoder) |
-| eq | [`parametric_eq`](docs/units.md#parametric_eq), [`parametric_eq_stereo`](docs/units.md#parametric_eq_stereo), [`tilt_eq`](docs/units.md#tilt_eq) |
-| dynamics | [`compressor`](docs/units.md#compressor), [`ducker`](docs/units.md#ducker), [`dynamic_eq`](docs/units.md#dynamic_eq), [`glue_compressor`](docs/units.md#glue_compressor), [`maximizer`](docs/units.md#maximizer), [`multiband_compressor`](docs/units.md#multiband_compressor), [`step_gate`](docs/units.md#step_gate), [`transient_shaper`](docs/units.md#transient_shaper), [`vca`](docs/units.md#vca) |
-| distortion | [`air_exciter`](docs/units.md#air_exciter), [`bitcrusher`](docs/units.md#bitcrusher), [`bus_color`](docs/units.md#bus_color), [`bus_drive`](docs/units.md#bus_drive), [`distort`](docs/units.md#distort), [`saturate`](docs/units.md#saturate), [`tape`](docs/units.md#tape), [`wavefolder`](docs/units.md#wavefolder) |
-| modulation | [`chorus`](docs/units.md#chorus), [`flanger`](docs/units.md#flanger), [`phaser`](docs/units.md#phaser), [`ring_modulator`](docs/units.md#ring_modulator), [`rotary`](docs/units.md#rotary), [`wobble_dust`](docs/units.md#wobble_dust) |
-| pitch | [`pitch_shift`](docs/units.md#pitch_shift) |
-| delay | [`delay`](docs/units.md#delay), [`multitap_delay`](docs/units.md#multitap_delay), [`reverse`](docs/units.md#reverse), [`swell_echo`](docs/units.md#swell_echo), [`tape_echo`](docs/units.md#tape_echo) |
-| reverb | [`cloud`](docs/units.md#cloud), [`hall`](docs/units.md#hall), [`plate`](docs/units.md#plate), [`room`](docs/units.md#room), [`rumble`](docs/units.md#rumble), [`spring`](docs/units.md#spring) |
-| granular | [`granular_blur`](docs/units.md#granular_blur), [`granular`](docs/units.md#granular), [`granular_freeze`](docs/units.md#granular_freeze), [`granular_scrub`](docs/units.md#granular_scrub) |
-| looper | [`stutter`](docs/units.md#stutter), [`tape_loop`](docs/units.md#tape_loop) |
-| stereo | [`multiband_imager`](docs/units.md#multiband_imager), [`spectral_drift`](docs/units.md#spectral_drift), [`stereo_spread`](docs/units.md#stereo_spread), [`stereo_width`](docs/units.md#stereo_width) |
-| utility | [`trim`](docs/units.md#trim) |
+| oscillator | [`additive`](docs/units.md#additive), [`formant_osc`](docs/units.md#formant_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`saw_stack`](docs/units.md#saw_stack), [`sub_osc`](docs/units.md#sub_osc)
+| voice | [`blown_pipe`](docs/units.md#blown_pipe), [`bowed_string`](docs/units.md#bowed_string), [`fm_voice`](docs/units.md#fm_voice), [`plucked_string`](docs/units.md#plucked_string)
+| drum | [`clap`](docs/units.md#clap), [`hat`](docs/units.md#hat), [`kick`](docs/units.md#kick), [`rim`](docs/units.md#rim), [`snare`](docs/units.md#snare)
+| filter | [`comb_resonator`](docs/units.md#comb_resonator), [`dj_filter`](docs/units.md#dj_filter), [`filter_bank`](docs/units.md#filter_bank), [`formant_filter`](docs/units.md#formant_filter), [`ladder`](docs/units.md#ladder), [`lowpass_gate`](docs/units.md#lowpass_gate), [`svf`](docs/units.md#svf), [`vocoder`](docs/units.md#vocoder)
+| eq | [`parametric_eq`](docs/units.md#parametric_eq), [`parametric_eq_stereo`](docs/units.md#parametric_eq_stereo), [`tilt_eq`](docs/units.md#tilt_eq)
+| dynamics | [`compressor`](docs/units.md#compressor), [`ducker`](docs/units.md#ducker), [`dynamic_eq`](docs/units.md#dynamic_eq), [`glue_compressor`](docs/units.md#glue_compressor), [`maximizer`](docs/units.md#maximizer), [`multiband_compressor`](docs/units.md#multiband_compressor), [`step_gate`](docs/units.md#step_gate), [`transient_shaper`](docs/units.md#transient_shaper), [`vca`](docs/units.md#vca)
+| distortion | [`air_exciter`](docs/units.md#air_exciter), [`bitcrusher`](docs/units.md#bitcrusher), [`bus_color`](docs/units.md#bus_color), [`bus_drive`](docs/units.md#bus_drive), [`distort`](docs/units.md#distort), [`saturate`](docs/units.md#saturate), [`tape`](docs/units.md#tape), [`wavefolder`](docs/units.md#wavefolder)
+| modulation | [`chorus`](docs/units.md#chorus), [`flanger`](docs/units.md#flanger), [`phaser`](docs/units.md#phaser), [`ring_modulator`](docs/units.md#ring_modulator), [`rotary`](docs/units.md#rotary), [`wobble_dust`](docs/units.md#wobble_dust)
+| pitch | [`pitch_shift`](docs/units.md#pitch_shift)
+| delay | [`delay`](docs/units.md#delay), [`multitap_delay`](docs/units.md#multitap_delay), [`reverse`](docs/units.md#reverse), [`swell_echo`](docs/units.md#swell_echo), [`tape_echo`](docs/units.md#tape_echo)
+| reverb | [`cloud`](docs/units.md#cloud), [`hall`](docs/units.md#hall), [`plate`](docs/units.md#plate), [`room`](docs/units.md#room), [`rumble`](docs/units.md#rumble), [`spring`](docs/units.md#spring)
+| granular | [`granular_blur`](docs/units.md#granular_blur), [`granular`](docs/units.md#granular), [`granular_freeze`](docs/units.md#granular_freeze), [`granular_scrub`](docs/units.md#granular_scrub)
+| looper | [`stutter`](docs/units.md#stutter), [`tape_loop`](docs/units.md#tape_loop)
+| stereo | [`multiband_imager`](docs/units.md#multiband_imager), [`spectral_drift`](docs/units.md#spectral_drift), [`stereo_spread`](docs/units.md#stereo_spread), [`stereo_width`](docs/units.md#stereo_width)
+| control | [`combine`](docs/units.md#combine), [`env_ad`](docs/units.md#env_ad), [`env_adsr`](docs/units.md#env_adsr), [`env_ahd`](docs/units.md#env_ahd), [`env_follower`](docs/units.md#env_follower), [`gusts`](docs/units.md#gusts), [`lfo`](docs/units.md#lfo), [`lorenz`](docs/units.md#lorenz), [`mod_delay`](docs/units.md#mod_delay), [`mod_invert`](docs/units.md#mod_invert), [`noise_walk`](docs/units.md#noise_walk), [`pitch_sequencer`](docs/units.md#pitch_sequencer), [`random_lfo`](docs/units.md#random_lfo), [`sample_hold`](docs/units.md#sample_hold), [`slew`](docs/units.md#slew), [`step_sequencer`](docs/units.md#step_sequencer), [`tides`](docs/units.md#tides)
+| utility | [`trim`](docs/units.md#trim)
 
 ## Building
 
@@ -142,12 +184,14 @@ in `docs/units.md` and its header.
 - J.-M. Jot and A. Chaigne, "Digital delay networks for designing artificial reverberators", 90th AES Convention, 1991. (`hall`, `room`)
 - K. Karplus and A. Strong, "Digital synthesis of plucked-string and drum timbres", *Computer Music Journal* 7(2), 1983. (`plucked_string`, `comb_resonator`)
 - P. Kellet, pink noise filter ("economy" version), music-dsp source code archive. (`noise`)
+- E. N. Lorenz, "Deterministic nonperiodic flow", *J. Atmos. Sci.* 20(2), 1963. (`lorenz`)
 - S. H. Linkwitz, "Active Crossover Networks for Noncoincident Drivers", *J. Audio Eng. Soc.* 24(1), 1976. (multiband units)
 - R. Orban, "A rational technique for synthesizing pseudo-stereo from monophonic sources", *J. Audio Eng. Soc.* 18, 1970. (`stereo_spread`)
 - G. Marsaglia, "Xorshift RNGs", *J. Statistical Software* 8(14), 2003. (random generator)
 - M. E. McIntyre, R. T. Schumacher and J. Woodhouse, "On the oscillations of musical instruments", *J. Acoust. Soc. Am.* 74(5), 1983. (`bowed_string`)
 - M. R. Schroeder, "Natural Sounding Artificial Reverberation", *J. Audio Eng. Soc.* 10(3), 1962. (diffusers, comb reverbs)
 - M. R. Schroeder, "An artificial stereophonic effect obtained from a single audio signal", *J. Audio Eng. Soc.* 6, 1958. (`stereo_spread`)
+- K. Perlin, "Improving noise", *ACM Trans. Graphics* 21(3) (Proc. SIGGRAPH 2002), 2002. (`noise_walk`)
 - A. Simper, "Solving the continuous SVF equations using trapezoidal integration and equivalent currents", technical paper. (drum filters, `air_exciter`)
 - J. O. Smith, "Efficient simulation of the reed-bore and bow-string mechanisms", *Proc. ICMC*, 1986. (`bowed_string`)
 - J. O. Smith, "Physical modeling using digital waveguides", *Computer Music Journal* 16(4), 1992. (`bowed_string`, `blown_pipe`)

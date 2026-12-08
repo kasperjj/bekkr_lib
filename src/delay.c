@@ -120,10 +120,12 @@ void bk_delay_process(bk_delay *d, const float *in, float *out, int frames) {
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static size_t g_memory_size(float sr) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) {
+    (void)cls;
     return bk_delay_memory_size(sr, BK_DELAY_GENERIC_MAX_TIME);
 }
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_delay_init((bk_delay *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_delay_reset((bk_delay *)u); }

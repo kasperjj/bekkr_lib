@@ -184,7 +184,8 @@ void bk_sample_hold_process(bk_sample_hold *s, const float *in, const float *tri
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_sample_hold_init((bk_sample_hold *)u, sr);
 }

@@ -135,7 +135,9 @@ void bk_tape_loop_process(bk_tape_loop *t, const float *in, float *out, int fram
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) { (void)cls; return bk_tape_loop_memory_size(sr); }
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_tape_loop_init((bk_tape_loop *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_tape_loop_reset((bk_tape_loop *)u); }
@@ -157,7 +159,7 @@ const bk_unit_class bk_tape_loop_class = {
     .num_params = BK_TAPE_LOOP_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_tape_loop),
-    .memory_size = bk_tape_loop_memory_size,
+    .memory_size = g_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,

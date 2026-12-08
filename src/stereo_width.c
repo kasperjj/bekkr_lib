@@ -102,7 +102,8 @@ void bk_stereo_width_process(bk_stereo_width *w, const float *in_l, const float 
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_stereo_width_init((bk_stereo_width *)u, sr);
 }

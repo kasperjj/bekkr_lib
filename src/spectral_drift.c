@@ -114,7 +114,8 @@ void bk_spectral_drift_process(bk_spectral_drift *d, const float *in_l, const fl
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_spectral_drift_init((bk_spectral_drift *)u, sr);
 }

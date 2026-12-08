@@ -82,7 +82,8 @@ void bk_tilt_eq_process(bk_tilt_eq *t, const float *in_l, const float *in_r,
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_tilt_eq_init((bk_tilt_eq *)u, sr);
 }

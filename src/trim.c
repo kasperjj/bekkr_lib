@@ -70,7 +70,8 @@ void bk_trim_process(bk_trim *t, const float *in_l, const float *in_r,
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_trim_init((bk_trim *)u, sr);
 }

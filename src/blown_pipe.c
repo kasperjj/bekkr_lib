@@ -237,7 +237,9 @@ int bk_blown_pipe_active(const bk_blown_pipe *p) {
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) { (void)cls; return bk_blown_pipe_memory_size(sr); }
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_blown_pipe_init((bk_blown_pipe *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_blown_pipe_reset((bk_blown_pipe *)u); }
@@ -270,7 +272,7 @@ const bk_unit_class bk_blown_pipe_class = {
     .num_params = BK_BLOWN_PIPE_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_blown_pipe),
-    .memory_size = bk_blown_pipe_memory_size,
+    .memory_size = g_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,

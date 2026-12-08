@@ -173,9 +173,13 @@ typedef struct bk_unit_class {
 
     /* Bytes of external memory needed at `sample_rate`; NULL when the
      * unit needs none. Units with a user-sized buffer (e.g. delay) report
-     * the size for the maximum range advertised in `params`. */
-    size_t (*memory_size)(float sample_rate);
-    bk_status (*init)(void *unit, float sample_rate, void *memory, size_t memory_size);
+     * the size for the maximum range advertised in `params`.
+     * memory_size and init receive the class itself, so classes built at
+     * run time (patches) can find their own description; fixed units
+     * ignore it. Call them as cls->init(cls, unit, ...). */
+    size_t (*memory_size)(const struct bk_unit_class *cls, float sample_rate);
+    bk_status (*init)(const struct bk_unit_class *cls, void *unit, float sample_rate,
+                      void *memory, size_t memory_size);
     void  (*reset)(void *unit);
     void  (*set_param)(void *unit, int param, float value);
     float (*get_param)(const void *unit, int param);

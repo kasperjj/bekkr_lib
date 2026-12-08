@@ -144,7 +144,8 @@ static const bk_port_info k_outputs[BK_LORENZ_NUM_OUTPUTS] = {
       BK_PORT_CONTROL, -1.0f, 1.0f },
 };
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_lorenz_init((bk_lorenz *)u, sr);
 }

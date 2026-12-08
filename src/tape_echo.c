@@ -141,10 +141,12 @@ void bk_tape_echo_process(bk_tape_echo *e, const float *in, float *out, int fram
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static size_t g_memory_size(float sr) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) {
+    (void)cls;
     return bk_tape_echo_memory_size(sr, BK_TAPE_ECHO_GENERIC_MAX_TIME);
 }
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_tape_echo_init((bk_tape_echo *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_tape_echo_reset((bk_tape_echo *)u); }

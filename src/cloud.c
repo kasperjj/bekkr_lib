@@ -395,7 +395,9 @@ void bk_cloud_process(bk_cloud *c, const float *in_l, const float *in_r,
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) { (void)cls; return bk_cloud_memory_size(sr); }
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_cloud_init((bk_cloud *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_cloud_reset((bk_cloud *)u); }
@@ -418,7 +420,7 @@ const bk_unit_class bk_cloud_class = {
     .num_params = BK_CLOUD_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_cloud),
-    .memory_size = bk_cloud_memory_size,
+    .memory_size = g_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,

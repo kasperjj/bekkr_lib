@@ -84,7 +84,8 @@ void bk_formant_filter_process(bk_formant_filter *f, const float *in, float *out
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_formant_filter_init((bk_formant_filter *)u, sr);
 }

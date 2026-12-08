@@ -207,7 +207,8 @@ static const bk_port_info k_outputs[1] = {
     { "out", "Out", "", "Current step value (gliding), 0 .. 1.", BK_PORT_CONTROL, 0.0f, 1.0f },
 };
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_step_sequencer_init((bk_step_sequencer *)u, sr);
 }

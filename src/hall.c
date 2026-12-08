@@ -186,7 +186,9 @@ void bk_hall_process(bk_hall *h, const float *in_l, const float *in_r,
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) { (void)cls; return bk_hall_memory_size(sr); }
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_hall_init((bk_hall *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_hall_reset((bk_hall *)u); }
@@ -212,7 +214,7 @@ const bk_unit_class bk_hall_class = {
     .num_params = BK_HALL_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_hall),
-    .memory_size = bk_hall_memory_size,
+    .memory_size = g_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,

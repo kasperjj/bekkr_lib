@@ -219,14 +219,14 @@ static void check_reset(const bk_unit_class *cls, void *u) {
 
 static void check_memory_errors(const bk_unit_class *cls, float sr) {
     if (!cls->memory_size) return;
-    size_t need = cls->memory_size(sr);
+    size_t need = cls->memory_size(cls, sr);
     CHECK(need > 0, "%s: memory_size", cls->id);
     void *u = calloc(1, cls->state_size);
     void *mem = calloc(1, need);
-    CHECK(cls->init(u, sr, NULL, need) == BK_ERR_ARGUMENT, "%s: NULL memory", cls->id);
-    CHECK(cls->init(u, sr, mem, 4) == BK_ERR_MEMORY_SIZE, "%s: tiny memory", cls->id);
-    CHECK(cls->init(u, sr, mem, need) == BK_OK, "%s: exact memory", cls->id);
-    CHECK(cls->init(u, 0.0f, mem, need) == BK_ERR_ARGUMENT, "%s: zero rate", cls->id);
+    CHECK(cls->init(cls, u, sr, NULL, need) == BK_ERR_ARGUMENT, "%s: NULL memory", cls->id);
+    CHECK(cls->init(cls, u, sr, mem, 4) == BK_ERR_MEMORY_SIZE, "%s: tiny memory", cls->id);
+    CHECK(cls->init(cls, u, sr, mem, need) == BK_OK, "%s: exact memory", cls->id);
+    CHECK(cls->init(cls, u, 0.0f, mem, need) == BK_ERR_ARGUMENT, "%s: zero rate", cls->id);
     free(mem);
     free(u);
 }

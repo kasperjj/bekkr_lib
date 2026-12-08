@@ -141,7 +141,8 @@ int bk_sub_osc_active(const bk_sub_osc *s) {
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_sub_osc_init((bk_sub_osc *)u, sr);
 }

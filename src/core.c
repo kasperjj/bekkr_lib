@@ -218,7 +218,7 @@ typedef struct {
 
 void *bk_unit_new(const bk_unit_class *cls, float sample_rate) {
     if (!cls) return NULL;
-    size_t mem_size = cls->memory_size ? cls->memory_size(sample_rate) : 0;
+    size_t mem_size = cls->memory_size ? cls->memory_size(cls, sample_rate) : 0;
     bk_heap_header *h = (bk_heap_header *)calloc(1, sizeof(bk_heap_header) + cls->state_size);
     if (!h) return NULL;
     if (mem_size) {
@@ -226,7 +226,7 @@ void *bk_unit_new(const bk_unit_class *cls, float sample_rate) {
         if (!h->memory) { free(h); return NULL; }
     }
     void *unit = (void *)(h + 1);
-    if (cls->init(unit, sample_rate, h->memory, mem_size) != BK_OK) {
+    if (cls->init(cls, unit, sample_rate, h->memory, mem_size) != BK_OK) {
         free(h->memory);
         free(h);
         return NULL;

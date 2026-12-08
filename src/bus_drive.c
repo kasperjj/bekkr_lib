@@ -85,7 +85,8 @@ void bk_bus_drive_process(bk_bus_drive *d, const float *in_l, const float *in_r,
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     (void)mem; (void)size;
     return bk_bus_drive_init((bk_bus_drive *)u, sr);
 }

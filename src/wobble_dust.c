@@ -122,7 +122,9 @@ void bk_wobble_dust_process(bk_wobble_dust *w, const float *in, float *out, int 
 
 /* ── Generic interface ────────────────────────────────────────────── */
 
-static bk_status g_init(void *u, float sr, void *mem, size_t size) {
+static size_t g_memory_size(const bk_unit_class *cls, float sr) { (void)cls; return bk_wobble_dust_memory_size(sr); }
+static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
+    (void)cls;
     return bk_wobble_dust_init((bk_wobble_dust *)u, sr, mem, size);
 }
 static void  g_reset(void *u) { bk_wobble_dust_reset((bk_wobble_dust *)u); }
@@ -150,7 +152,7 @@ const bk_unit_class bk_wobble_dust_class = {
     .params = k_params,
     .state_size = sizeof(bk_wobble_dust),
     .flags = BK_UNIT_SELF_NOISE,
-    .memory_size = bk_wobble_dust_memory_size,
+    .memory_size = g_memory_size,
     .init = g_init,
     .reset = g_reset,
     .set_param = g_set,
