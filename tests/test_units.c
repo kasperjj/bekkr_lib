@@ -266,6 +266,7 @@ void test_sidechain(void);
 void test_sequence(void);
 void test_engine(void);
 void test_sfx(void);
+void test_motif(void);
 
 int main(void) {
     test_helpers();
@@ -298,6 +299,7 @@ int main(void) {
     test_sequence();
     test_engine();
     test_sfx();
+    test_motif();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
