@@ -14,27 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "atomic_common.h"
 #include "internal.h"
 #include "bekkr/sequence.h"
-
-/* ── Atomics ──────────────────────────────────────────────────────── */
-
-#if defined(__GNUC__) || defined(__clang__)
-#define XCHG_PTR(p, v)   __atomic_exchange_n((p), (v), __ATOMIC_ACQ_REL)
-#define LOAD_INT(p)      __atomic_load_n((p), __ATOMIC_ACQUIRE)
-#define STORE_INT(p, v)  __atomic_store_n((p), (v), __ATOMIC_RELEASE)
-#elif defined(_MSC_VER)
-#include <intrin.h>
-#define XCHG_PTR(p, v)   _InterlockedExchangePointer((void *volatile *)(p), (v))
-static int load_int(volatile int *p) { int v = *p; _ReadWriteBarrier(); return v; }
-#define LOAD_INT(p)      load_int(p)
-#define STORE_INT(p, v)  do { _ReadWriteBarrier(); *(p) = (v); } while (0)
-#else   /* no atomics: single-threaded use only */
-static void *xchg_ptr(void **p, void *v) { void *o = *p; *p = v; return o; }
-#define XCHG_PTR(p, v)   xchg_ptr((void **)(p), (v))
-#define LOAD_INT(p)      (*(p))
-#define STORE_INT(p, v)  (*(p) = (v))
-#endif
 
 /* ── Sequences ────────────────────────────────────────────────────── */
 
@@ -51,6 +33,8 @@ struct bk_sequence {
     lane_t *lanes;
     int nl, capl;
     int when;               /* bk_seq_switch, set when queued */
+    double switch_beat;     /* bk_sequence_player_queue_at: the song beat to switch at */
+    int once;               /* bk_sequence_player_play_once_at */
 };
 
 static int grow(void **arr, int *cap, int need, size_t elem) {
@@ -268,6 +252,7 @@ bk_status bk_sequence_merge(bk_sequence *dst, const bk_sequence *src, double off
 /* ── Player ───────────────────────────────────────────────────────── */
 
 #define RETIRE_RING 32
+#define SWITCH_AT_BEAT 100   /* internal bk_seq_switch value: switch_beat holds the beat */
 /* Rounding tolerance, in frames: absorbs the error of a transport added
  * up block by block. Blocks own beats [start - tol, end - tol), the same
  * line frame_of() draws, so an event is never clamped into the wrong
@@ -335,26 +320,46 @@ void bk_sequence_player_set_resolution(bk_sequence_player *p, int frames) {
 bk_sequence *bk_sequence_player_queue(bk_sequence_player *p, bk_sequence *s, bk_seq_switch when) {
     if (!p) return s;
     if (s) s->when = (int)when;
-    return (bk_sequence *)XCHG_PTR(&p->pending, s);
+    return (bk_sequence *)BK_XCHG_PTR(&p->pending, s);
+}
+
+bk_sequence *bk_sequence_player_queue_at(bk_sequence_player *p, bk_sequence *s, double beat) {
+    if (!p) return s;
+    if (s) {
+        s->when = SWITCH_AT_BEAT;
+        s->switch_beat = isfinite(beat) ? beat : -1e300;
+        s->once = 0;
+    }
+    return (bk_sequence *)BK_XCHG_PTR(&p->pending, s);
+}
+
+bk_sequence *bk_sequence_player_play_once_at(bk_sequence_player *p, bk_sequence *s, double beat) {
+    if (!p) return s;
+    if (s) {
+        s->when = SWITCH_AT_BEAT;
+        s->switch_beat = isfinite(beat) ? beat : -1e300;
+        s->once = 1;
+    }
+    return (bk_sequence *)BK_XCHG_PTR(&p->pending, s);
 }
 
 bk_sequence *bk_sequence_player_retired(bk_sequence_player *p) {
     if (!p) return NULL;
     int tail = p->ring_tail;
-    if (tail == LOAD_INT(&p->ring_head)) return NULL;
+    if (tail == BK_LOAD_INT(&p->ring_head)) return NULL;
     bk_sequence *s = p->ring[tail % RETIRE_RING];
-    STORE_INT(&p->ring_tail, tail + 1);
+    BK_STORE_INT(&p->ring_tail, tail + 1);
     return s;
 }
 
 static int ring_space(const bk_sequence_player *p) {
-    return RETIRE_RING - (p->ring_head - LOAD_INT((int *)&p->ring_tail));
+    return RETIRE_RING - (p->ring_head - BK_LOAD_INT((int *)&p->ring_tail));
 }
 
 static void retire(bk_sequence_player *p, bk_sequence *s) {
     if (!s) return;
     p->ring[p->ring_head % RETIRE_RING] = s;   /* space was checked before taking */
-    STORE_INT(&p->ring_head, p->ring_head + 1);
+    BK_STORE_INT(&p->ring_head, p->ring_head + 1);
 }
 
 int bk_sequence_player_dropped(const bk_sequence_player *p) { return p ? p->dropped : 0; }
@@ -520,15 +525,22 @@ static int finish(bk_sequence_player *p, bk_event *out, int max) {
     return w;
 }
 
-static void switch_to_held(bk_sequence_player *p) {
+/* `at`: the song beat the new sequence takes over. */
+static void switch_to_held(bk_sequence_player *p, double at) {
     retire(p, p->cur);
     p->cur = p->held;
     p->held = NULL;
+    if (p->cur->once) {   /* plays once, from here */
+        p->origin = at;
+        p->loop = 0;
+    }
     memset(p->lane_sent, 0, sizeof(p->lane_sent));
 }
 
-/* Where the playing sequence next comes round (or ends), from x on. */
+/* Where the held sequence takes over: where the playing one next comes
+ * round (or ends), or the beat it was queued for, from x on. */
 static double next_boundary(const bk_sequence_player *p, double x) {
+    if (p->held->when == SWITCH_AT_BEAT) return p->held->switch_beat > x ? p->held->switch_beat : x;
     double len = p->cur->length;
     if (!p->loop) {
         double end = p->origin + len;
@@ -543,7 +555,7 @@ int bk_sequence_player_render(bk_sequence_player *p, const bk_transport *t, int 
     p->nscratch = 0;
     p->frames = frames;
     if (ring_space(p) >= 2) {
-        bk_sequence *np = (bk_sequence *)XCHG_PTR(&p->pending, NULL);
+        bk_sequence *np = (bk_sequence *)BK_XCHG_PTR(&p->pending, NULL);
         if (np) {
             retire(p, p->held);   /* displaced before it played */
             p->held = np;
@@ -553,7 +565,7 @@ int bk_sequence_player_render(bk_sequence_player *p, const bk_transport *t, int 
     if (!t->playing || !(bpf > 0.0) || !isfinite(bpf) || !isfinite(t->beat)) {
         release_all(p);
         p->playing = 0;
-        if (p->held) switch_to_held(p);   /* stopped: nothing to wait for */
+        if (p->held) switch_to_held(p, t->beat);   /* stopped: nothing to wait for */
         return finish(p, out, max_events);
     }
     p->b0 = t->beat;
@@ -570,14 +582,14 @@ int bk_sequence_player_render(bk_sequence_player *p, const bk_transport *t, int 
     p->playing = 1;
     p->expected = b1;
     if (p->held) {
-        if (!p->cur || p->held->when == BK_SEQ_SWITCH_NOW) {
-            switch_to_held(p);
+        if (p->held->when == BK_SEQ_SWITCH_NOW || (!p->cur && p->held->when != SWITCH_AT_BEAT)) {
+            switch_to_held(p, sa);
         } else {
             double bnd = next_boundary(p, sa);
             if (bnd < b1 - FRAME_TOL * bpf) {
                 int fb = bnd <= sa ? 0 : frame_of(p, bnd);
-                if (bnd > sa) play(p, p->cur, sa, bnd, frame_of(p, sa), fb);
-                switch_to_held(p);
+                if (bnd > sa && p->cur) play(p, p->cur, sa, bnd, frame_of(p, sa), fb);
+                switch_to_held(p, bnd > sa ? bnd : sa);
                 if (bnd > sa) sa = bnd;
             }
         }

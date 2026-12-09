@@ -146,6 +146,13 @@ void bk_sequence_player_set_resolution(bk_sequence_player *p, int frames);
  * caller frees it. A sequence can belong to one player at a time. */
 bk_sequence *bk_sequence_player_queue(bk_sequence_player *p, bk_sequence *s,
                                       bk_seq_switch when);
+/* Like bk_sequence_player_queue, switching when the song reaches `beat`
+ * (at once if it already has). */
+bk_sequence *bk_sequence_player_queue_at(bk_sequence_player *p, bk_sequence *s, double beat);
+/* Plays `s` once, starting when the song reaches `beat` (at once if it
+ * already has): at the switch, the origin moves to that beat and looping
+ * turns off. For stingers and fills on a player of their own. */
+bk_sequence *bk_sequence_player_play_once_at(bk_sequence_player *p, bk_sequence *s, double beat);
 /* A sequence the player has finished with (or NULL); call until NULL
  * and free what it returns. Any thread, one at a time. */
 bk_sequence *bk_sequence_player_retired(bk_sequence_player *p);

@@ -254,6 +254,29 @@ bk_sequence_player_queue(player, seq, BK_SEQ_SWITCH_AT_LOOP);
 `examples/generative.c` recomposes a loop on every pass;
 `examples/mixdown.c` plays a written song with mix automation.
 
+### The engine: games and other hosts
+
+`bk_engine` runs a sound world on the audio thread: one root unit
+(usually a mixer), the transport, and sequence players for the music.
+The audio callback calls `bk_engine_process`; the game talks to it from
+any thread through a lock-free command queue: notes, params, tempo,
+play/stop, and sequences. Commands can be quantized, landing exactly on
+the next sixteenth, beat or bar, so game events meet the music on the
+beat. Several players can switch sections together on a bar, and a
+player can fire a stinger once. `bk_engine_time` tells the game where
+the music is (beat, bar, tempo) from any thread.
+
+```c
+bk_engine *e = bk_engine_new(mix_class, 48000.0f);
+int music = bk_engine_add_player(e), stinger = bk_engine_add_player(e);
+bk_engine_queue(e, music, explore, BK_NOW);
+bk_engine_play(e, 1);
+/* audio callback */  bk_engine_process(e, NULL, out, frames);
+/* game thread */     bk_engine_queue(e, music, combat, BK_NEXT_BAR);
+                      bk_engine_play_once(e, stinger, alarm, BK_NEXT_BEAT);
+                      bk_engine_collect(e);   /* frees finished sequences */
+```
+
 ### Metering
 
 Meters run on the audio thread and publish a snapshot every 2 ms that
@@ -348,6 +371,7 @@ in `docs/units.md` and its header.
 - O. Niemitalo, "Polynomial interpolators for high-quality resampling of oversampled audio", 2001. (`sampler`)
 - EBU Tech 3341, "Loudness Metering: 'EBU Mode' metering to supplement EBU R 128 loudness normalization", and EBU Tech 3342, "Loudness Range", 2016. (`loudness_meter`)
 - G. Toussaint, "The Euclidean Algorithm Generates Traditional Musical Rhythms", Proc. BRIDGES, 2005. (`bk_euclid`)
+- D. Vyukov, "Bounded MPMC queue", 1024cores.net, 2010. (`bk_engine` command queue)
 - E. N. Lorenz, "Deterministic nonperiodic flow", *J. Atmos. Sci.* 20(2), 1963. (`lorenz`)
 - S. H. Linkwitz, "Active Crossover Networks for Noncoincident Drivers", *J. Audio Eng. Soc.* 24(1), 1976. (multiband units)
 - R. Orban, "A rational technique for synthesizing pseudo-stereo from monophonic sources", *J. Audio Eng. Soc.* 18, 1970. (`stereo_spread`)
