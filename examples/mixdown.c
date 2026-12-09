@@ -185,30 +185,33 @@ int main(int argc, char **argv) {
     const int drums_solo = bk_mixer_param_index(mix, s.drums, BK_MIXER_SOLO);
     write_header(f, frames);
     float ol[BLOCK], or_[BLOCK], peak = 0.0f;
+    /* The host's clock: the mixer passes it to every tempo-aware unit. */
+    bk_transport tp = { 100.0, 0.0, 1, 4, 4 };
+    bk_event block_ev[64];
     int e = 0;
-    for (int pos = 0; pos < frames; ) {
-        while (e < ne && ev[e].frame <= pos) {
-            const bk_unit_class *sc = bk_mixer_source_class(mix, ev[e].strip);
-            void *src = bk_mixer_source(mix, u, ev[e].strip);
-            float hz = bk_note_to_hz(ev[e].note);
-            if (ev[e].on) sc->note_on(src, hz, ev[e].vel);
-            else if (sc->note_off) sc->note_off(src, hz);
+    for (int pos = 0; pos < frames; pos += BLOCK) {
+        int n = frames - pos < BLOCK ? frames - pos : BLOCK;
+        int nb = 0;
+        /* automation, once per block, at its first sample */
+        float t = (float)pos / (float)(2 * bar);
+        block_ev[nb++] = (bk_event){ 0, BK_EVENT_PARAM, 0, keys_level,
+                                     t < 1.0f ? -40.0f + 31.0f * t : -9.0f, 0.0f };
+        block_ev[nb++] = (bk_event){ 0, BK_EVENT_PARAM, 0, drums_solo,
+                                     pos >= 6 * bar && pos < 7 * bar ? 1.0f : 0.0f, 0.0f };
+        /* notes at their exact samples, addressed to their strips */
+        while (e < ne && ev[e].frame < pos + n && nb < 64) {
+            block_ev[nb++] = (bk_event){ ev[e].frame - pos,
+                                         (int16_t)(ev[e].on ? BK_EVENT_NOTE_ON : BK_EVENT_NOTE_OFF),
+                                         (int16_t)ev[e].strip, 0, bk_note_to_hz(ev[e].note), ev[e].vel };
             e++;
         }
-        /* automation, once per block */
-        float t = (float)pos / (float)(2 * bar);
-        mix->set_param(u, keys_level, t < 1.0f ? -40.0f + 31.0f * t : -9.0f);
-        mix->set_param(u, drums_solo, pos >= 6 * bar && pos < 7 * bar ? 1.0f : 0.0f);
-
-        int n = frames - pos < BLOCK ? frames - pos : BLOCK;
-        if (e < ne && ev[e].frame - pos < n) n = ev[e].frame - pos;
-        mix->process(u, NULL, (float *[]){ ol, or_ }, n);
+        bk_unit_process_events(mix, u, NULL, (float *[]){ ol, or_ }, n, block_ev, nb, &tp);
+        bk_transport_advance(&tp, n, SR);
         for (int i = 0; i < n; i++) {
             peak = fmaxf(peak, fmaxf(fabsf(ol[i]), fabsf(or_[i])));
             put_sample(f, ol[i]);
             put_sample(f, or_[i]);
         }
-        pos += n;
     }
     fclose(f);
 

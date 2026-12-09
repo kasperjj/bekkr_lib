@@ -114,6 +114,13 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_step_gate_process((bk_step_gate *)u, in[0], out[0], n);
 }
 
+/* Follow the host: its tempo always, its beat while it plays. */
+static void g_transport(void *u, const bk_transport *t) {
+    bk_step_gate *x = (bk_step_gate *)u;
+    if (t->tempo > 0.0) bk_step_gate_set_param(x, BK_STEP_GATE_TEMPO, (float)t->tempo);
+    if (t->playing && bk_transport_off_grid(x->beat, t->beat, x->beat_inc)) bk_step_gate_sync(x, t->beat);
+}
+
 const bk_unit_class bk_step_gate_class = {
     .id = "step_gate",
     .name = "Step Gate",
@@ -132,4 +139,5 @@ const bk_unit_class bk_step_gate_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .transport = g_transport,
 };

@@ -302,6 +302,7 @@ typedef struct {
 typedef struct {
     const mixer_def *d;
     float *values;              /* mixer param values (solo is kept here) */
+    bk_held_notes *held;        /* per strip: notes its source holds */
     void *patch;
 } mixer_inst;
 
@@ -312,7 +313,8 @@ static const mixer_def *mdef(const bk_unit_class *cls) { return (const mixer_def
 static size_t m_memory_size(const bk_unit_class *cls, float sr) {
     const mixer_def *d = mdef(cls);
     size_t pm = d->patch->memory_size ? d->patch->memory_size(d->patch, sr) : 0;
-    return ALIGN16((size_t)d->cls.num_params * sizeof(float)) + ALIGN16(d->patch->state_size) + pm;
+    return ALIGN16((size_t)d->cls.num_params * sizeof(float)) +
+           ALIGN16((size_t)d->num_strips * sizeof(bk_held_notes)) + ALIGN16(d->patch->state_size) + pm;
 }
 
 static int solo_audible(const mixer_inst *m, int s) {
@@ -346,6 +348,9 @@ static bk_status m_init(const bk_unit_class *cls, void *u, float sr, void *mem, 
     m->d = d;
     m->values = (float *)p;
     p += ALIGN16((size_t)d->cls.num_params * sizeof(float));
+    m->held = (bk_held_notes *)p;
+    memset(m->held, 0, (size_t)d->num_strips * sizeof(bk_held_notes));
+    p += ALIGN16((size_t)d->num_strips * sizeof(bk_held_notes));
     m->patch = p;
     memset(m->patch, 0, d->patch->state_size);
     p += ALIGN16(d->patch->state_size);
@@ -360,6 +365,7 @@ static bk_status m_init(const bk_unit_class *cls, void *u, float sr, void *mem, 
 
 static void m_reset(void *u) {
     mixer_inst *m = (mixer_inst *)u;
+    memset(m->held, 0, (size_t)m->d->num_strips * sizeof(bk_held_notes));
     m->d->patch->reset(m->patch);
 }
 
@@ -393,6 +399,47 @@ static int m_active(const void *u) {
 static void m_seed(void *u, uint32_t seed) {
     mixer_inst *m = (mixer_inst *)u;
     if (m->d->patch->seed) m->d->patch->seed(m->patch, seed);
+}
+
+/* An event for the source of strip `s`. Notes are remembered, so
+ * all-notes-off can release them through a plain unit's note_off. */
+static void source_event(mixer_inst *m, int s, const bk_event *e) {
+    const mixer_def *d = m->d;
+    if (s < 0 || s >= d->num_strips || d->source_node[s] < 0) return;
+    const bk_unit_class *c = bk_patch_node_class(d->patch, d->source_node[s]);
+    void *u = bk_patch_node(d->patch, m->patch, d->source_node[s]);
+    bk_held_notes *h = &m->held[s];
+    bk_event inner = *e;
+    inner.target = 0;
+    if (e->type == BK_EVENT_NOTE_ON) bk_held_add(h, e->value);
+    else if (e->type == BK_EVENT_NOTE_OFF) bk_held_remove(h, e->value);
+    else if (e->type == BK_EVENT_ALL_NOTES_OFF) {
+        if (c->note_off)
+            while (h->count > 0) c->note_off(u, h->note[--h->count]);
+        h->count = 0;
+    }
+    bk_unit_event(c, u, &inner);
+}
+
+/* Events: target 0 is the mixer itself (its params; all-notes-off goes
+ * to every source); a source channel's strip addresses its unit. */
+static void m_event(void *u, const bk_event *e) {
+    mixer_inst *m = (mixer_inst *)u;
+    const mixer_def *d = m->d;
+    if (e->target == 0) {
+        if (e->type == BK_EVENT_PARAM) {
+            m_set_param(u, e->param, e->value);
+        } else if (e->type == BK_EVENT_ALL_NOTES_OFF) {
+            for (int s = 0; s < d->num_strips; s++) source_event(m, s, e);
+        }
+        return;
+    }
+    source_event(m, e->target, e);
+}
+
+static void m_transport(void *u, const bk_transport *t) {
+    mixer_inst *m = (mixer_inst *)u;
+    m->d->patch->transport(m->patch, t);
 }
 
 static void free_def(mixer_def *d) {
@@ -818,6 +865,8 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
     d->cls.process = m_process;
     d->cls.active = m_active;
     d->cls.seed = m_seed;
+    d->cls.event = m_event;
+    d->cls.transport = patch->transport ? m_transport : NULL;
 
     free(cs);
     free(ins_node);

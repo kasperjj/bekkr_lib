@@ -144,6 +144,13 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_tides_process((bk_tides *)u, out, n);
 }
 
+/* Follow the host: its tempo always, its beat while it plays. */
+static void g_transport(void *u, const bk_transport *t) {
+    bk_tides *x = (bk_tides *)u;
+    if (t->tempo > 0.0) bk_tides_set_param(x, BK_TIDES_TEMPO, (float)t->tempo);
+    if (t->playing && bk_transport_off_grid(x->beat, t->beat, x->beat_inc)) bk_tides_sync(x, t->beat);
+}
+
 const bk_unit_class bk_tides_class = {
     .id = "tides",
     .name = "Tides",
@@ -165,4 +172,5 @@ const bk_unit_class bk_tides_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .transport = g_transport,
 };

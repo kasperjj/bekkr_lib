@@ -195,6 +195,29 @@ effect on it. Every control becomes a param (`drums.level`,
 `keys.send.verb`, `master.glue.threshold`), and solo works across the
 tree without silencing effect returns. See `examples/mixdown.c`.
 
+### Events and transport
+
+`bk_unit_process_events` runs a block with time-stamped events (notes,
+param changes, all notes off) applied at their exact samples, so a host
+need not split blocks itself. It works on any unit: patches, polys and
+mixers route events inside (a mixer addresses a source channel by its
+strip in `target`), and all notes off releases whatever is held.
+
+```c
+bk_transport tp = { 120.0, 0.0, 1, 4, 4 };   /* tempo, beat, playing, 4/4 */
+bk_event ev[] = {
+    { 37, BK_EVENT_NOTE_ON, lead, 0, 440.0f, 0.8f },
+    { 90, BK_EVENT_PARAM, 0, cutoff_param, 1200.0f, 0.0f },
+};
+bk_unit_process_events(mix_class, mix, NULL, out, 128, ev, 2, &tp);
+bk_transport_advance(&tp, 128, sample_rate);
+```
+
+The transport reaches every tempo-aware unit, however deep: LFOs,
+sequencers, sample & hold, gates and the ducker take the host's tempo,
+and lock to its beat while it plays; when it stops they run on at the
+last tempo. Synced delays take the tempo.
+
 ### Metering
 
 Meters run on the audio thread and publish a snapshot every 2 ms that

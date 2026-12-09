@@ -389,6 +389,7 @@ typedef struct {
     int    *npend;              /* per node: delayed notes waiting */
     unsigned char *skipped;     /* per node: idle, outputs zeroed */
     pending_t *pend;            /* per node: PENDING slots */
+    bk_held_notes held;         /* notes received and not yet released */
 } patch_inst;
 
 #define ALIGN16(x) (((x) + 15u) & ~(size_t)15u)
@@ -520,6 +521,7 @@ static void p_reset(void *u) {
         if (d->nodes[k].cls->reset) d->nodes[k].cls->reset(p->states[k]);
     memset(p->vals, 0, (size_t)d->num_vals * sizeof(float));
     memset(p->scratch, 0, (size_t)d->num_scratch * sizeof(float));
+    p->held.count = 0;
     for (int k = 0; k < d->num_nodes; k++) {
         p->zone_gain[k] = 1.0f;
         p->npend[k] = 0;
@@ -654,6 +656,7 @@ static void fire_pending(patch_inst *p, int k) {
 
 static void p_note_on(void *u, float hz, float vel) {
     patch_inst *p = (patch_inst *)u;
+    bk_held_add(&p->held, hz);
     for (int k = 0; k < p->d->num_nodes; k++) {
         const c_node *n = &p->d->nodes[k];
         if (!n->notes || !n->cls->note_on) continue;
@@ -684,6 +687,7 @@ static void p_note_on(void *u, float hz, float vel) {
 
 static void p_note_off(void *u, float hz) {
     patch_inst *p = (patch_inst *)u;
+    bk_held_remove(&p->held, hz);
     for (int k = 0; k < p->d->num_nodes; k++) {
         const c_node *n = &p->d->nodes[k];
         if (!n->notes) continue;
@@ -695,6 +699,37 @@ static void p_note_off(void *u, float hz) {
             if (bk_same_note(q[i].f, f)) { q[i] = q[--p->npend[k]]; cancelled = 1; break; }
         if (!cancelled && n->cls->note_off) n->cls->note_off(p->states[k], f);
     }
+}
+
+/* All notes off: release every note the patch still holds (which reaches
+ * plain units through their note_off), and pass the event on to nodes
+ * that handle events themselves (a poly inside). */
+static void all_notes_off(patch_inst *p) {
+    while (p->held.count > 0) p_note_off(p, p->held.note[p->held.count - 1]);
+    const patch_def *d = p->d;
+    bk_event e = { 0, BK_EVENT_ALL_NOTES_OFF, 0, 0, 0.0f, 0.0f };
+    for (int k = 0; k < d->num_nodes; k++) {
+        p->npend[k] = 0;
+        if (d->nodes[k].notes && d->nodes[k].cls->event) d->nodes[k].cls->event(p->states[k], &e);
+    }
+}
+
+static void p_event(void *u, const bk_event *e) {
+    patch_inst *p = (patch_inst *)u;
+    switch (e->type) {
+    case BK_EVENT_NOTE_ON: if (p->d->cls.note_on) p_note_on(u, e->value, e->velocity); break;
+    case BK_EVENT_NOTE_OFF: if (p->d->cls.note_off) p_note_off(u, e->value); break;
+    case BK_EVENT_PARAM: p_set_param(u, e->param, e->value); break;
+    case BK_EVENT_ALL_NOTES_OFF: all_notes_off(p); break;
+    default: break;
+    }
+}
+
+static void p_transport(void *u, const bk_transport *t) {
+    patch_inst *p = (patch_inst *)u;
+    const patch_def *d = p->d;
+    for (int k = 0; k < d->num_nodes; k++)
+        if (d->nodes[k].cls->transport) d->nodes[k].cls->transport(p->states[k], t);
 }
 
 static int p_active(const void *u) {
@@ -965,13 +1000,14 @@ const bk_unit_class *bk_patch_build(bk_patch_builder *b) {
     if (!topo_order(b, d->order)) { def_free(d); fail(b, "out of memory", -1); return NULL; }
 
     /* The class. */
-    int any_notes = 0, any_active = 0, any_seed = 0;
+    int any_notes = 0, any_active = 0, any_seed = 0, any_transport = 0;
     unsigned flags = 0;
     for (int k = 0; k < nn; k++) {
         const bk_unit_class *c = d->nodes[k].cls;
         if (d->nodes[k].notes) any_notes = 1;
         if (c->active) any_active = 1;
         if (c->seed) any_seed = 1;
+        if (c->transport) any_transport = 1;
         flags |= c->flags & (BK_UNIT_SELF_NOISE | BK_UNIT_POLYPHONIC);
     }
     bk_unit_class *c = &d->cls;
@@ -998,6 +1034,8 @@ const bk_unit_class *bk_patch_build(bk_patch_builder *b) {
     c->note_off = any_notes ? p_note_off : NULL;
     c->active = any_active ? p_active : NULL;
     c->seed = any_seed ? p_seed : NULL;
+    c->event = p_event;
+    c->transport = any_transport ? p_transport : NULL;
 
     bk_patch_builder_free(b);
     return c;
