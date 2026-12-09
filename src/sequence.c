@@ -323,6 +323,11 @@ struct bk_sequence_player {
     int    has_harmony;
     float lane_last[BK_SEQ_MAX_LANES];
     unsigned char lane_sent[BK_SEQ_MAX_LANES];
+    int   dens_target[BK_SEQ_MAX_DENSITY];
+    float dens[BK_SEQ_MAX_DENSITY];
+    int   ndens;
+    float dens_all;                  /* target -1 */
+    double bar;                      /* beats in a bar, from the transport */
     int dropped;
     bk_event scratch[SCRATCH];
     int nscratch;
@@ -338,6 +343,8 @@ bk_sequence_player *bk_sequence_player_new(float sample_rate) {
     p->sample_rate = sample_rate;
     p->loop = 1;
     p->resolution = 32;
+    p->dens_all = 1.0f;
+    p->bar = 4.0;
     return p;
 }
 
@@ -442,7 +449,46 @@ static void release_all(bk_sequence_player *p) {
     while (p->nsounding > 0) release(p, p->nsounding - 1, 0);
 }
 
+float bk_sequence_player_density(const bk_sequence_player *p, int target) {
+    if (!p) return 1.0f;
+    for (int i = 0; i < p->ndens; i++)
+        if (p->dens_target[i] == target) return p->dens[i];
+    return p->dens_all;
+}
+
+void bk_sequence_player_set_density(bk_sequence_player *p, int target, float density) {
+    if (!p || !(density == density)) return;
+    density = density < 0.0f ? 0.0f : density > 1.0f ? 1.0f : density;
+    if (target < 0) { p->dens_all = density; return; }
+    for (int i = 0; i < p->ndens; i++)
+        if (p->dens_target[i] == target) { p->dens[i] = density; return; }
+    if (p->ndens >= BK_SEQ_MAX_DENSITY) return;
+    p->dens_target[p->ndens] = target;
+    p->dens[p->ndens++] = density;
+}
+
+/* Where a note ranks for thinning, 0 .. 1 (kept while below the
+ * density): its metric level, a quarter each (bar downbeats, beats,
+ * eighths, the rest), then a hash of the note within the level. Notes
+ * within 1/25 beat of a grid line count as on it, so humanized timing
+ * keeps its place. */
+static float note_rank(const bk_sequence_player *p, const bk_seq_note *n) {
+    const double eps = 0.04;
+    double x = n->start, r;
+    int level = 3;
+    if ((r = fmod(x, p->bar)) < eps || p->bar - r < eps) level = 0;
+    else if ((r = fmod(x, 1.0)) < eps || 1.0 - r < eps) level = 1;
+    else if ((r = fmod(x, 0.5)) < eps || 0.5 - r < eps) level = 2;
+    uint32_t h = (uint32_t)(int64_t)llround(x * 960.0) * 0x9E3779B1u;
+    h ^= (uint32_t)(int32_t)lrintf(n->key * 100.0f) * 0x85EBCA77u;
+    h ^= (uint32_t)n->target * 0xC2B2AE3Du;
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+    return ((float)level + (float)(h >> 8) / 16777216.0f) * 0.25f;
+}
+
 static void note_on(bk_sequence_player *p, const bk_seq_note *n, double at) {
+    float d = bk_sequence_player_density(p, n->target);
+    if (d < 1.0f && !(note_rank(p, n) < d)) return;   /* thinned out */
     int frame = frame_of(p, at);
     for (int j = p->nsounding - 1; j >= 0; j--)   /* re-struck: release the old one */
         if (p->sounding[j].target == n->target && fabsf(p->sounding[j].key - n->key) < 1e-4f)
@@ -618,6 +664,10 @@ int bk_sequence_player_render(bk_sequence_player *p, const bk_transport *t, int 
     }
     p->b0 = t->beat;
     p->bpf = bpf;
+    {
+        int bpb = t->beats_per_bar > 0 ? t->beats_per_bar : 4, unit = t->beat_unit > 0 ? t->beat_unit : 4;
+        p->bar = (double)bpb * 4.0 / (double)unit;
+    }
     const double b1 = p->b0 + (double)frames * bpf;
     double sa = p->b0;
     if (p->playing && fabs(p->b0 - p->expected) <= 0.5 * bpf) {

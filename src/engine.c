@@ -25,7 +25,7 @@
 #define TOL        1e-6         /* frames: as the player's rounding tolerance */
 
 enum { C_EVENT, C_PLAY, C_SEEK, C_TEMPO, C_SIGNATURE, C_QUEUE, C_ONCE, C_LOOP, C_ORIGIN,
-       C_HARMONY_PLAYER, C_HARMONY };
+       C_HARMONY_PLAYER, C_HARMONY, C_MACRO };
 
 typedef struct {
     int    type;
@@ -37,16 +37,35 @@ typedef struct {
     int    players[BK_ENGINE_GROUP];
     bk_sequence *seqs[BK_ENGINE_GROUP];
     bk_harmony harmony;
+    double seconds;     /* C_MACRO: glide */
 } cmd_t;
 
 typedef struct { size_t seq; cmd_t c; } cell_t;
 
+enum { S_EVENT, S_TEMPO, S_MACRO };
+
 typedef struct {
     double beat;
-    int    tempo;       /* a tempo change rather than an event */
+    int    tempo;       /* S_EVENT, S_TEMPO or S_MACRO */
     double value;
+    double seconds;     /* S_MACRO: glide */
+    int    macro;
     bk_event ev;
 } sched_t;
+
+#define MACRO_STEP 64   /* frames between param updates while a macro moves */
+
+typedef struct {
+    double value, target, rate;   /* rate: per frame */
+    int    delay;                 /* frames before it starts moving (this block) */
+} macro_t;
+
+typedef struct {
+    bk_macro_map m;
+    int   macro;
+    float last;
+    int   sent;
+} map_t;
 
 struct bk_engine {
     const bk_unit_class *root;
@@ -68,6 +87,10 @@ struct bk_engine {
     bk_event ev[MAX_EVENTS];
     int    nev;                     /* immediate events gathered for the next block */
 
+    macro_t macros[BK_ENGINE_MAX_MACROS];
+    int    nmacros;
+    map_t  maps[BK_ENGINE_MAX_MAPS];
+    int    nmaps;
     int    harmony_player;
     bk_harmony manual;              /* bk_engine_harmony */
     int    has_manual;
@@ -132,6 +155,45 @@ int bk_engine_add_player(bk_engine *e) {
     return e->nplayers++;
 }
 
+int bk_engine_add_macro(bk_engine *e, float value) {
+    if (!e || e->nmacros >= BK_ENGINE_MAX_MACROS || !(value == value)) return -1;
+    value = value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
+    e->macros[e->nmacros] = (macro_t){ value, value, 0.0, 0 };
+    return e->nmacros++;
+}
+
+bk_status bk_engine_macro_map(bk_engine *e, int macro, const bk_macro_map *m) {
+    if (!e || !m || macro < 0 || macro >= e->nmacros || e->nmaps >= BK_ENGINE_MAX_MAPS) return BK_ERR_ARGUMENT;
+    if (!(m->from >= 0.0f && m->to <= 1.0f && m->from <= m->to) || !isfinite(m->lo) || !isfinite(m->hi))
+        return BK_ERR_ARGUMENT;
+    if (m->kind == BK_MACRO_DENSITY && (m->target < 0 || m->target >= e->nplayers)) return BK_ERR_ARGUMENT;
+    if (m->kind != BK_MACRO_DENSITY && m->kind != BK_MACRO_PARAM) return BK_ERR_ARGUMENT;
+    if (m->shape == BK_MACRO_EXP && !(m->lo > 0.0f && m->hi > 0.0f)) return BK_ERR_ARGUMENT;
+    if (m->shape != BK_MACRO_LINEAR && m->shape != BK_MACRO_EXP && m->shape != BK_MACRO_FADE)
+        return BK_ERR_ARGUMENT;
+    e->maps[e->nmaps++] = (map_t){ *m, macro, 0.0f, 0 };
+    return BK_OK;
+}
+
+float bk_macro_map_value(const bk_macro_map *m, float v) {
+    if (!m) return 0.0f;
+    float p = m->to > m->from ? (v - m->from) / (m->to - m->from) : (v >= m->to ? 1.0f : 0.0f);
+    p = p < 0.0f ? 0.0f : p > 1.0f ? 1.0f : p;
+    switch (m->shape) {
+    case BK_MACRO_EXP:
+        return m->lo * powf(m->hi / m->lo, p);
+    case BK_MACRO_FADE: {
+        float a = m->lo <= -80.0f ? 0.0f : powf(10.0f, m->lo / 20.0f);
+        float b = m->hi <= -80.0f ? 0.0f : powf(10.0f, m->hi / 20.0f);
+        float g = sqrtf((1.0f - p) * a * a + p * b * b);
+        float db = g > 0.0f ? 20.0f * log10f(g) : -80.0f;
+        return db < -80.0f ? -80.0f : db;
+    }
+    default:
+        return m->lo + p * (m->hi - m->lo);
+    }
+}
+
 /* ── The command queue ────────────────────────────────────────────── */
 
 static int send(bk_engine *e, const cmd_t *c) {
@@ -169,7 +231,7 @@ static void pop(bk_engine *e) {
 
 int bk_engine_event(bk_engine *e, const bk_event *ev, double when) {
     if (!ev) return 0;
-    cmd_t c = { C_EVENT, when, 0.0, 0, 0, *ev, 0, { 0 }, { 0 }, { 0 } };
+    cmd_t c = { C_EVENT, when, 0.0, 0, 0, *ev, 0, { 0 }, { 0 }, { 0 }, 0.0 };
     c.ev.frame = 0;
     return send(e, &c);
 }
@@ -251,6 +313,19 @@ int bk_engine_play_once(bk_engine *e, int player, bk_sequence *s, double when) {
     return seqs(e, C_ONCE, &player, &s, 1, when == BK_AT_LOOP ? BK_NOW : when);
 }
 
+int bk_engine_macro(bk_engine *e, int macro, float value, double seconds, double when) {
+    if (!e || macro < 0 || macro >= e->nmacros || !(value == value) || !(seconds >= 0.0) || !isfinite(seconds))
+        return 0;
+    cmd_t c;
+    memset(&c, 0, sizeof(c));
+    c.type = C_MACRO;
+    c.when = when;
+    c.a = macro;
+    c.value = value < 0.0f ? 0.0 : value > 1.0f ? 1.0 : (double)value;
+    c.seconds = seconds;
+    return send(e, &c);
+}
+
 int bk_engine_harmony_player(bk_engine *e, int player) {
     return e && player >= -1 && player < BK_ENGINE_MAX_PLAYERS ? simple(e, C_HARMONY_PLAYER, 0.0, player, 0, BK_NOW) : 0;
 }
@@ -329,20 +404,43 @@ static void immediate(bk_engine *e, const bk_event *ev) {
     e->nev++;
 }
 
-static void schedule(bk_engine *e, double beat, int tempo, double value, const bk_event *ev) {
-    if (e->nsched >= BK_ENGINE_SCHEDULED) { BK_ADD_INT(&e->dropped, 1); return; }
+static sched_t *schedule(bk_engine *e, double beat, int kind, double value, const bk_event *ev) {
+    if (e->nsched >= BK_ENGINE_SCHEDULED) { BK_ADD_INT(&e->dropped, 1); return NULL; }
     sched_t *s = &e->sched[e->nsched++];
     s->beat = beat;
-    s->tempo = tempo;
+    s->tempo = kind;
     s->value = value;
+    s->seconds = 0.0;
+    s->macro = 0;
     if (ev) s->ev = *ev;
+    return s;
+}
+
+/* Macro i heads for `value` over `seconds`, starting `delay` frames into
+ * the next block. */
+static void start_macro(bk_engine *e, int i, double value, double seconds, int delay) {
+    macro_t *m = &e->macros[i];
+    double frames = seconds * (double)e->sample_rate;
+    m->target = value;
+    m->rate = frames >= 1.0 ? fabs(value - m->value) / frames : HUGE_VAL;
+    m->delay = delay;
+}
+
+static double macro_at(const macro_t *m, int f) {
+    if (f < m->delay || m->value == m->target) return m->value;
+    if (m->rate == HUGE_VAL) return m->target;
+    double step = (double)(f - m->delay) * m->rate;
+    if (step >= fabs(m->target - m->value)) return m->target;
+    return m->value + (m->target > m->value ? step : -step);
 }
 
 /* Everything waiting lands now (the transport stopped or jumped). */
 static void flush_scheduled(bk_engine *e) {
     for (int i = 0; i < e->nsched; i++) {
-        if (e->sched[i].tempo) e->tp.tempo = e->sched[i].value;
-        else immediate(e, &e->sched[i].ev);
+        const sched_t *s = &e->sched[i];
+        if (s->tempo == S_TEMPO) e->tp.tempo = s->value;
+        else if (s->tempo == S_MACRO) start_macro(e, s->macro, s->value, s->seconds, 0);
+        else immediate(e, &s->ev);
     }
     e->nsched = 0;
 }
@@ -378,6 +476,14 @@ static int apply(bk_engine *e, const cmd_t *c) {
         break;
     case C_HARMONY_PLAYER:
         e->harmony_player = c->a;
+        break;
+    case C_MACRO:
+        if (lands_now(e, c->when) || landing(e, c->when) <= e->tp.beat) {
+            start_macro(e, c->a, c->value, c->seconds, 0);
+        } else {
+            sched_t *s = schedule(e, landing(e, c->when), S_MACRO, c->value, NULL);
+            if (s) { s->seconds = c->seconds; s->macro = c->a; }
+        }
         break;
     case C_HARMONY:
         e->has_manual = c->a;
@@ -431,6 +537,8 @@ static void publish(bk_engine *e) {
     double bar = bar_beats(t), b = floor(t->beat / bar);
     m.bar = (int)b;
     m.beat_in_bar = (t->beat - b * bar) * (double)m.beat_unit / 4.0;
+    m.num_macros = e->nmacros;
+    for (int i = 0; i < BK_ENGINE_MAX_MACROS; i++) m.macro[i] = i < e->nmacros ? (float)e->macros[i].value : 0.0f;
     m.has_harmony = e->has_harmony;
     if (e->has_harmony) m.harmony = e->harmony;
     else memset(&m.harmony, 0, sizeof(m.harmony));
@@ -456,6 +564,37 @@ void bk_engine_time(const bk_engine *e, bk_music_time *out) {
 
 int bk_engine_dropped(const bk_engine *e) { return e ? BK_LOAD_INT((int *)&e->dropped) : 0; }
 
+/* The macros over the next n frames: param events every MACRO_STEP
+ * frames where a mapped value changed, densities for the block; then
+ * the macros move on. Returns the new event count. */
+static int run_macros(bk_engine *e, int n, int nev) {
+    for (int k = 0; k < e->nmaps; k++) {
+        map_t *mp = &e->maps[k];
+        const macro_t *m = &e->macros[mp->macro];
+        if (mp->sent && m->value == m->target) continue;   /* still */
+        for (int f = 0, nf; f < n; f = nf) {
+            nf = f + MACRO_STEP;   /* and the frame a change starts on, exactly */
+            if (m->delay > f && m->delay < nf) nf = m->delay;
+            float v = bk_macro_map_value(&mp->m, (float)macro_at(m, f));
+            if (mp->sent && v == mp->last) continue;
+            mp->sent = 1;
+            mp->last = v;
+            if (mp->m.kind == BK_MACRO_DENSITY) {
+                bk_sequence_player_set_density(e->players[mp->m.target], mp->m.param, v);
+                break;   /* once a block */
+            }
+            if (nev >= MAX_EVENTS) { BK_ADD_INT(&e->dropped, 1); break; }
+            e->ev[nev++] = (bk_event){ f, BK_EVENT_PARAM, (int16_t)mp->m.target, mp->m.param, v, 0.0f, 0.0f, 0.0f };
+        }
+    }
+    for (int i = 0; i < e->nmacros; i++) {
+        macro_t *m = &e->macros[i];
+        m->value = macro_at(m, n);
+        m->delay = m->delay > n ? m->delay - n : 0;
+    }
+    return nev;
+}
+
 /* One block of at most BLOCK frames; returns the frames run (shorter
  * when a tempo change is due inside it). */
 static int run_block(bk_engine *e, const float *const *in, float *const *out, int frames) {
@@ -466,7 +605,7 @@ static int run_block(bk_engine *e, const float *const *in, float *const *out, in
         /* tempo changes due now apply; one due later ends the block there */
         for (int i = 0; i < e->nsched; ) {
             sched_t *s = &e->sched[i];
-            if (!s->tempo) { i++; continue; }
+            if (s->tempo != S_TEMPO) { i++; continue; }
             double f = (s->beat - t->beat) / bpf;
             if (f < 0.5) {
                 t->tempo = s->value;
@@ -486,13 +625,19 @@ static int run_block(bk_engine *e, const float *const *in, float *const *out, in
         double b1 = t->beat + (double)n * bpf;
         for (int i = 0; i < e->nsched; ) {
             sched_t *s = &e->sched[i];
-            if (s->tempo || s->beat >= b1 - TOL * bpf) { i++; continue; }
+            if (s->tempo == S_TEMPO || s->beat >= b1 - TOL * bpf) { i++; continue; }
             double f = floor((s->beat - t->beat) / bpf + TOL);
-            s->ev.frame = f < 0.0 ? 0 : f > (double)(n - 1) ? n - 1 : (int)f;
-            if (nev < MAX_EVENTS) e->ev[nev++] = s->ev; else BK_ADD_INT(&e->dropped, 1);
+            int fr = f < 0.0 ? 0 : f > (double)(n - 1) ? n - 1 : (int)f;
+            if (s->tempo == S_MACRO) {
+                start_macro(e, s->macro, s->value, s->seconds, fr);
+            } else {
+                s->ev.frame = fr;
+                if (nev < MAX_EVENTS) e->ev[nev++] = s->ev; else BK_ADD_INT(&e->dropped, 1);
+            }
             e->sched[i] = e->sched[--e->nsched];
         }
     }
+    nev = run_macros(e, n, nev);
     for (int i = 0; i < e->nplayers; i++)
         nev += bk_sequence_player_render(e->players[i], t, n, e->ev + nev, MAX_EVENTS - nev);
     /* merge: stable by frame, offs then params then ons */

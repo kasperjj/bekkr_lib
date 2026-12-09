@@ -181,6 +181,17 @@ int bk_sequence_player_render(bk_sequence_player *p, const bk_transport *t, int 
 const bk_harmony *bk_sequence_player_harmony(const bk_sequence_player *p);
 /* Events dropped so far for lack of room. */
 int bk_sequence_player_dropped(const bk_sequence_player *p);
+/* Audio thread: thins the notes for event target `target` (-1: every
+ * target without a setting of its own) to `density`, 0 .. 1: 1 plays
+ * them all, 0 none. Which notes go is fixed per note: off the beat
+ * first, then those on the beat (or near it: humanized timing counts),
+ * downbeats of bars last, in a seeded
+ * order within each, so a rising density only adds notes and a thinned
+ * loop stays the same loop. Takes effect at the next note-on; notes
+ * already sounding are left alone. Up to BK_SEQ_MAX_DENSITY targets. */
+#define BK_SEQ_MAX_DENSITY 16
+void  bk_sequence_player_set_density(bk_sequence_player *p, int target, float density);
+float bk_sequence_player_density(const bk_sequence_player *p, int target);
 /* Audio thread: forgets the notes it is holding without releasing them
  * (after the host has silenced the instrument some other way). */
 void bk_sequence_player_reset(bk_sequence_player *p);

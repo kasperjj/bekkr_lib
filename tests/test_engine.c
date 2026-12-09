@@ -167,7 +167,131 @@ static void test_queue_limits(void) {
     bk_engine_free(e);
 }
 
+static void test_macro_maps(void) {
+    bk_macro_map lin = { BK_MACRO_PARAM, 0, 0, 0.25f, 0.75f, 10.0f, 20.0f, BK_MACRO_LINEAR };
+    CHECK(bk_macro_map_value(&lin, 0.0f) == 10.0f && bk_macro_map_value(&lin, 1.0f) == 20.0f &&
+          fabsf(bk_macro_map_value(&lin, 0.5f) - 15.0f) < 1e-5f, "linear over its window");
+    bk_macro_map ex = { BK_MACRO_PARAM, 0, 0, 0.0f, 1.0f, 200.0f, 3200.0f, BK_MACRO_EXP };
+    CHECK(fabsf(bk_macro_map_value(&ex, 0.5f) - 800.0f) < 0.1f, "exponential: the midpoint is the geometric mean");
+    bk_macro_map in = { BK_MACRO_PARAM, 0, 0, 0.2f, 0.6f, -80.0f, 0.0f, BK_MACRO_FADE };
+    bk_macro_map out = { BK_MACRO_PARAM, 0, 0, 0.2f, 0.6f, 0.0f, -80.0f, BK_MACRO_FADE };
+    int ok = 1;
+    for (float v = 0.0f; v <= 1.0f; v += 0.05f) {
+        float a = powf(10.0f, bk_macro_map_value(&in, v) / 20.0f), b = powf(10.0f, bk_macro_map_value(&out, v) / 20.0f);
+        if (bk_macro_map_value(&in, v) <= -80.0f) a = 0.0f;
+        if (bk_macro_map_value(&out, v) <= -80.0f) b = 0.0f;
+        ok &= fabsf(a * a + b * b - 1.0f) < 1e-4f;
+    }
+    CHECK(ok && fabsf(bk_macro_map_value(&in, 0.4f) + 3.0103f) < 0.01f, "mirrored fades crossfade at equal power");
+    CHECK(bk_macro_map_value(&in, 0.0f) == -80.0f && bk_macro_map_value(&in, 0.9f) == 0.0f, "held outside the window");
+}
+
+static void test_macros(void) {
+    bk_engine *e = bk_engine_new(&k_logger, SR);
+    int m = bk_engine_add_macro(e, 0.0f);
+    bk_macro_map map = { BK_MACRO_PARAM, 3, 7, 0.0f, 1.0f, 0.0f, 10.0f, BK_MACRO_LINEAR };
+    CHECK(m == 0 && bk_engine_macro_map(e, m, &map) == BK_OK, "macro set up");
+    bk_macro_map bad = map;
+    bad.from = 0.8f; bad.to = 0.2f;
+    CHECK(bk_engine_macro_map(e, m, &bad) == BK_ERR_ARGUMENT && bk_engine_macro_map(e, 5, &map) == BK_ERR_ARGUMENT,
+          "bad mappings refused");
+    run(e, 512, 512);
+    logger *l = log_of(e);
+    CHECK(l->n == 1 && l->log[0].frame == 0 && l->log[0].target == 3 && l->log[0].param == 7 && l->log[0].value == 0.0f,
+          "the starting value is sent once");
+    run(e, 4096, 256);
+    CHECK(l->n == 1, "nothing while still");
+    /* a glide over 0.25 s */
+    l->n = 0;
+    long t0 = l->pos;
+    bk_engine_macro(e, m, 1.0f, 0.25, BK_NOW);
+    run(e, 24000, 100);
+    int mono = 1, steps_ok = 1;
+    for (int i = 1; i < l->n; i++) {
+        mono &= l->log[i].value > l->log[i - 1].value;
+        steps_ok &= l->log[i].frame - l->log[i - 1].frame <= 64;
+    }
+    long end = l->n ? l->log[l->n - 1].frame - t0 : -1;
+    CHECK(l->n > 150 && mono && steps_ok && l->log[l->n - 1].value == 10.0f && labs(end - 12000) <= 64,
+          "glides up every 64 frames, arriving after 0.25 s (%d events, at %ld)", l->n, end);
+    bk_music_time t;
+    bk_engine_time(e, &t);
+    CHECK(t.num_macros == 1 && t.macro[0] == 1.0f, "readout");
+    /* quantized: jumps on the next beat exactly */
+    bk_engine_tempo(e, 120.0, BK_NOW);
+    bk_engine_seek(e, 0.0);
+    bk_engine_play(e, 1);
+    run(e, 1000, 1000);
+    l->n = 0;
+    long base = l->pos - 1000;
+    bk_engine_macro(e, m, 0.5f, 0.0, BK_NEXT_BEAT);
+    run(e, 30000, 300);
+    CHECK(l->n == 1 && l->log[0].frame - base == BEAT && l->log[0].value == 5.0f,
+          "a jump lands on the beat: frame %ld", l->n ? l->log[0].frame - base : -1L);
+    bk_engine_free(e);
+}
+
+/* note-ons per bar of a 16-step sequence at each density */
+static int count_at_off(float density, double off);
+static int count_at(float density) { return count_at_off(density, 0.0); }
+static int count_at_off(float density, double off) {
+    bk_engine *e = bk_engine_new(&k_logger, SR);
+    int pl = bk_engine_add_player(e);
+    int m = bk_engine_add_macro(e, density);
+    bk_macro_map dm = { BK_MACRO_DENSITY, pl, 1, 0.0f, 1.0f, 0.0f, 1.0f, BK_MACRO_LINEAR };
+    bk_engine_macro_map(e, m, &dm);
+    bk_sequence *s = bk_sequence_new(4.0);
+    for (int i = 0; i < 16; i++)
+        bk_sequence_add_note(s, 0.25 * i + (i % 2 ? off : -off) + off, 0.1, 60.0f + (float)i, 0.8f, 1);
+    bk_sequence_add_note(s, 0.5, 0.1, 40.0f, 0.8f, 2);   /* another target: never thinned */
+    bk_engine_queue(e, pl, s, BK_NOW);
+    bk_engine_play(e, 1);
+    run(e, 4 * BEAT, 256);
+    logger *l = log_of(e);
+    int n = 0, other = 0;
+    for (int i = 0; i < l->n; i++)
+        if (l->log[i].type == BK_EVENT_NOTE_ON) { if (l->log[i].target == 1) n++; else other++; }
+    bk_engine_free(e);
+    return other == 1 ? n : -1;
+}
+
+static void test_density(void) {
+    CHECK(count_at(1.0f) == 16 && count_at(0.75f) == 8 && count_at(0.5f) == 4 && count_at(0.25f) == 1 &&
+          count_at(0.0f) == 0, "density keeps eighths, then beats, then the downbeat: %d %d %d %d %d",
+          count_at(1.0f), count_at(0.75f), count_at(0.5f), count_at(0.25f), count_at(0.0f));
+    CHECK(count_at_off(0.5f, 0.012) == 4, "humanized timing keeps the beat notes: %d", count_at_off(0.5f, 0.012));
+    /* nested: the notes at a lower density are among those at a higher one */
+    bk_sequence_player *p = bk_sequence_player_new(SR);
+    bk_sequence *s = bk_sequence_new(4.0);
+    for (int i = 0; i < 16; i++) bk_sequence_add_note(s, 0.25 * i, 0.1, 60.0f + (float)i, 0.8f, 0);
+    bk_sequence_player_queue(p, s, BK_SEQ_SWITCH_NOW);
+    int prev[16] = { 0 }, nested = 1, total_prev = 0;
+    for (int k = 0; k <= 10; k++) {
+        bk_sequence_player_reset(p);
+        bk_sequence_player_set_density(p, -1, 0.1f * (float)k);
+        bk_transport t = { 120.0, 0.0, 1, 4, 4, NULL };
+        bk_event ev[64];
+        int on[16] = { 0 }, total = 0;
+        int n = bk_sequence_player_render(p, &t, 4 * BEAT - 10, ev, 64);
+        for (int i = 0; i < n; i++)
+            if (ev[i].type == BK_EVENT_NOTE_ON) {
+                int key = (int)lrintf(12.0f * log2f(ev[i].value / 440.0f) + 69.0f) - 60;
+                if (key >= 0 && key < 16) { on[key] = 1; total++; }
+            }
+        for (int i = 0; i < 16; i++) nested &= !prev[i] || on[i];
+        nested &= total >= total_prev;
+        memcpy(prev, on, sizeof(on));
+        total_prev = total;
+    }
+    CHECK(nested && total_prev == 16, "rising density only adds notes");
+    CHECK(bk_sequence_player_density(p, 3) == 1.0f, "default density follows target -1");
+    bk_sequence_player_free(p);
+}
+
 void test_engine(void) {
+    test_macro_maps();
+    test_macros();
+    test_density();
     test_commands();
     test_time();
     test_players();
