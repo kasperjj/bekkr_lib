@@ -24,7 +24,8 @@
 #define QMASK      ((size_t)BK_ENGINE_QUEUE - 1)
 #define TOL        1e-6         /* frames: as the player's rounding tolerance */
 
-enum { C_EVENT, C_PLAY, C_SEEK, C_TEMPO, C_SIGNATURE, C_QUEUE, C_ONCE, C_LOOP, C_ORIGIN };
+enum { C_EVENT, C_PLAY, C_SEEK, C_TEMPO, C_SIGNATURE, C_QUEUE, C_ONCE, C_LOOP, C_ORIGIN,
+       C_HARMONY_PLAYER, C_HARMONY };
 
 typedef struct {
     int    type;
@@ -35,6 +36,7 @@ typedef struct {
     int    n;
     int    players[BK_ENGINE_GROUP];
     bk_sequence *seqs[BK_ENGINE_GROUP];
+    bk_harmony harmony;
 } cmd_t;
 
 typedef struct { size_t seq; cmd_t c; } cell_t;
@@ -66,6 +68,11 @@ struct bk_engine {
     bk_event ev[MAX_EVENTS];
     int    nev;                     /* immediate events gathered for the next block */
 
+    int    harmony_player;
+    bk_harmony manual;              /* bk_engine_harmony */
+    int    has_manual;
+    bk_harmony harmony;             /* in effect this block */
+    int    has_harmony;
     int    tseq;                    /* time readout seqlock */
     bk_music_time snap;
     int64_t frames;
@@ -90,7 +97,8 @@ bk_engine *bk_engine_new(const bk_unit_class *root, float sample_rate) {
     for (size_t i = 0; i < BK_ENGINE_QUEUE; i++) e->cells[i].seq = i;
     e->root = root;
     e->sample_rate = sample_rate;
-    e->tp = (bk_transport){ 120.0, 0.0, 0, 4, 4 };
+    e->tp = (bk_transport){ 120.0, 0.0, 0, 4, 4, NULL };
+    e->harmony_player = 0;
     e->snap.tempo = 120.0;
     e->snap.beats_per_bar = e->snap.beat_unit = 4;
     return e;
@@ -161,23 +169,29 @@ static void pop(bk_engine *e) {
 
 int bk_engine_event(bk_engine *e, const bk_event *ev, double when) {
     if (!ev) return 0;
-    cmd_t c = { C_EVENT, when, 0.0, 0, 0, *ev, 0, { 0 }, { 0 } };
+    cmd_t c = { C_EVENT, when, 0.0, 0, 0, *ev, 0, { 0 }, { 0 }, { 0 } };
     c.ev.frame = 0;
     return send(e, &c);
 }
 
 int bk_engine_note_on(bk_engine *e, int target, float key, float velocity, double when) {
-    bk_event ev = { 0, BK_EVENT_NOTE_ON, (int16_t)target, 0, bk_note_to_hz(key), velocity };
+    bk_event ev = { 0, BK_EVENT_NOTE_ON, (int16_t)target, 0, bk_note_to_hz(key), velocity, 0.0f, 0.0f };
     return bk_engine_event(e, &ev, when);
 }
 
 int bk_engine_note_off(bk_engine *e, int target, float key, double when) {
-    bk_event ev = { 0, BK_EVENT_NOTE_OFF, (int16_t)target, 0, bk_note_to_hz(key), 0.0f };
+    bk_event ev = { 0, BK_EVENT_NOTE_OFF, (int16_t)target, 0, bk_note_to_hz(key), 0.0f, 0.0f, 0.0f };
     return bk_engine_event(e, &ev, when);
 }
 
 int bk_engine_param(bk_engine *e, int target, int param, float value, double when) {
-    bk_event ev = { 0, BK_EVENT_PARAM, (int16_t)target, param, value, 0.0f };
+    bk_event ev = { 0, BK_EVENT_PARAM, (int16_t)target, param, value, 0.0f, 0.0f, 0.0f };
+    return bk_engine_event(e, &ev, when);
+}
+
+int bk_engine_sfx(bk_engine *e, int target, int effect, float x, float y, float pitch,
+                  float velocity, double when) {
+    bk_event ev = { 0, BK_EVENT_TRIGGER, (int16_t)target, effect, pitch, velocity, x, y };
     return bk_engine_event(e, &ev, when);
 }
 
@@ -235,6 +249,24 @@ int bk_engine_queue_group(bk_engine *e, const int *players, bk_sequence *const *
 
 int bk_engine_play_once(bk_engine *e, int player, bk_sequence *s, double when) {
     return seqs(e, C_ONCE, &player, &s, 1, when == BK_AT_LOOP ? BK_NOW : when);
+}
+
+int bk_engine_harmony_player(bk_engine *e, int player) {
+    return e && player >= -1 && player < BK_ENGINE_MAX_PLAYERS ? simple(e, C_HARMONY_PLAYER, 0.0, player, 0, BK_NOW) : 0;
+}
+
+int bk_engine_harmony(bk_engine *e, const bk_harmony *h) {
+    cmd_t c;
+    memset(&c, 0, sizeof(c));
+    c.type = C_HARMONY;
+    c.a = h != NULL;
+    if (h) {
+        c.harmony = *h;
+        if (c.harmony.chord_size < 0) c.harmony.chord_size = 0;
+        if (c.harmony.chord_size > BK_HARMONY_MAX_CHORD) c.harmony.chord_size = BK_HARMONY_MAX_CHORD;
+        c.harmony.key = ((c.harmony.key % 12) + 12) % 12;
+    }
+    return send(e, &c);
 }
 
 int bk_engine_player_loop(bk_engine *e, int player, int loop) {
@@ -344,6 +376,13 @@ static int apply(bk_engine *e, const cmd_t *c) {
     case C_ORIGIN:
         bk_sequence_player_set_origin(e->players[c->a], c->value);
         break;
+    case C_HARMONY_PLAYER:
+        e->harmony_player = c->a;
+        break;
+    case C_HARMONY:
+        e->has_manual = c->a;
+        if (c->a) e->manual = c->harmony;
+        break;
     case C_QUEUE:
     case C_ONCE: {
         if (trash_space(e) < c->n) return 0;
@@ -392,6 +431,9 @@ static void publish(bk_engine *e) {
     double bar = bar_beats(t), b = floor(t->beat / bar);
     m.bar = (int)b;
     m.beat_in_bar = (t->beat - b * bar) * (double)m.beat_unit / 4.0;
+    m.has_harmony = e->has_harmony;
+    if (e->has_harmony) m.harmony = e->harmony;
+    else memset(&m.harmony, 0, sizeof(m.harmony));
     BK_STORE_INT(&e->tseq, e->tseq + 1);   /* odd: writing */
     BK_FENCE();
     e->snap = m;
@@ -464,7 +506,15 @@ static int run_block(bk_engine *e, const float *const *in, float *const *out, in
         }
         ev[j + 1] = x;
     }
+    /* the harmony now: the harmony player's markers, else the manual one */
+    const bk_harmony *h = e->harmony_player >= 0 && e->harmony_player < e->nplayers
+        ? bk_sequence_player_harmony(e->players[e->harmony_player]) : NULL;
+    if (!h && e->has_manual) h = &e->manual;
+    e->has_harmony = h != NULL;
+    if (h) e->harmony = *h;
+    t->harmony = e->has_harmony ? &e->harmony : NULL;
     bk_unit_process_events(e->root, e->unit, in, out, n, ev, nev, t);
+    t->harmony = NULL;
     bk_transport_advance(t, n, e->sample_rate);
     e->frames += n;
     e->blocks++;

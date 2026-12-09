@@ -210,7 +210,7 @@ mixers route events inside (a mixer addresses a source channel by its
 strip in `target`), and all notes off releases whatever is held.
 
 ```c
-bk_transport tp = { 120.0, 0.0, 1, 4, 4 };   /* tempo, beat, playing, 4/4 */
+bk_transport tp = { 120.0, 0.0, 1, 4, 4, NULL };   /* tempo, beat, playing, 4/4 */
 bk_event ev[] = {
     { 37, BK_EVENT_NOTE_ON, lead, 0, 440.0f, 0.8f },
     { 90, BK_EVENT_PARAM, 0, cutoff_param, 1200.0f, 0.0f },
@@ -276,6 +276,54 @@ bk_engine_play(e, 1);
                       bk_engine_play_once(e, stinger, alarm, BK_NEXT_BEAT);
                       bk_engine_collect(e);   /* frees finished sequences */
 ```
+
+The engine also knows the harmony: `bk_seq_progression` writes a
+harmony marker (key, scale, chord) for each chord, the engine follows
+the markers of the music player's sequence (or a harmony the game sets
+with `bk_engine_harmony`), hands it to every unit through the
+transport, and reports it in `bk_engine_time`, so anything can play in
+key with whatever the music is doing.
+
+### Sound effects
+
+`bk_sfx` builds a sound effects unit from a list of effects, each any
+note-driven voice: a synthesized recipe, a patch of your own, or a
+sampler. It is one mixer source strip (so effects get a fader, sends,
+and can key a sidechain), and the game fires effects with
+`bk_engine_sfx`, which can be quantized like any command:
+
+- **Placement (2D)**: an effect happens at x, y relative to the
+  listener; it is panned by direction, falls in level with distance
+  past a reference distance, gets darker as air absorbs the highs, and
+  is not played past a max distance. UI sounds are marked not spatial.
+- **Voices**: each effect has a number of instances (a new trigger
+  takes over its own oldest), and the unit a voice budget: past it, a
+  trigger takes the place of the oldest voice of the lowest priority at
+  or below its own, or is skipped. Voices taken over fade out in 3 ms.
+- **Cooldown and variation**: triggers too close together are merged,
+  and each one is varied a little in pitch and level, so repeats don't
+  sound mechanical.
+- **Musical effects** are tuned to the chord the music is playing (or
+  its scale), so a pickup or a menu blip always fits.
+
+```c
+bk_sfx_builder *b = bk_sfx_builder_new("sfx", "Sound Effects", 24);
+const bk_unit_class *coin_voice = bk_sfx_recipe_build(BK_SFX_COIN);
+bk_sfx_def coin = bk_sfx_recipe_def(BK_SFX_COIN, coin_voice);   /* musical */
+int c = bk_sfx_add(b, "coin", &coin);
+const bk_unit_class *sfx = bk_sfx_build(b);
+int strip = bk_mixer_add_source(mixer, "sfx", sfx, BK_MIXER_MASTER);
+...
+bk_engine_sfx(e, strip, c, 0.0f, 0.0f, 0.0f, 0.9f, BK_NEXT_SIXTEENTH);
+bk_engine_sfx(e, strip, laser, enemy_x, enemy_y, 0.0f, 0.8f, BK_NOW);
+```
+
+`bekkr/sfx_recipes.h` has synthesized effects that need no samples:
+coin, laser, jump, blip, footstep, hit and explosion. `examples/game.c`
+plays a simulated minute of a game: generative music that switches
+between an exploring and a combat loop on the bar, footsteps, tuned
+coins on the beat, enemy fire placed around the player, and impacts on
+a strip of their own that the music ducks under.
 
 ### Metering
 

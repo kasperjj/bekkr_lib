@@ -113,7 +113,19 @@ void bk_sequence_clear_lane(bk_sequence *s, int lane);
  * 0 for an empty lane. */
 float bk_sequence_lane_value(const bk_sequence *s, int lane, double beat);
 
-/* Copies `src`'s notes and points into `dst`, `offset` beats later
+/* Harmony markers: from `beat` on, the music is in this key and on this
+ * chord (one at the same beat is replaced). The player reports the
+ * marker in effect (bk_sequence_player_harmony), and the engine passes
+ * it to every unit through the transport and to the game through
+ * bk_engine_time, so effects and other parts can follow the chords.
+ * bk_seq_progression writes them for you. */
+bk_status bk_sequence_add_harmony(bk_sequence *s, double beat, const bk_harmony *h);
+int  bk_sequence_num_harmonies(const bk_sequence *s);
+/* The marker in effect at `beat`: the last one at or before it; before
+ * the first, the last one (as a loop comes round). NULL if none. */
+const bk_harmony *bk_sequence_harmony_at(const bk_sequence *s, double beat);
+
+/* Copies `src`'s notes, points and harmony markers into `dst`, `offset` beats later
  * (lanes are matched by target and param). The length is unchanged. */
 bk_status bk_sequence_merge(bk_sequence *dst, const bk_sequence *src, double offset);
 
@@ -164,6 +176,9 @@ bk_sequence *bk_sequence_player_retired(bk_sequence_player *p);
  * bk_sequence_player_dropped (note-offs are kept first). */
 int bk_sequence_player_render(bk_sequence_player *p, const bk_transport *t, int frames,
                               bk_event *out, int max_events);
+/* Audio thread: the harmony marker in effect at the start of the last
+ * block rendered, or NULL if the sequence has none. */
+const bk_harmony *bk_sequence_player_harmony(const bk_sequence_player *p);
 /* Events dropped so far for lack of room. */
 int bk_sequence_player_dropped(const bk_sequence_player *p);
 /* Audio thread: forgets the notes it is holding without releasing them

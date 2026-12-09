@@ -42,10 +42,10 @@ static const bk_unit_class k_eprobe = {
     .active = ep_active,
 };
 
-static bk_event on(int frame, float hz) { bk_event e = { frame, BK_EVENT_NOTE_ON, 0, 0, hz, 1.0f }; return e; }
-static bk_event off(int frame, float hz) { bk_event e = { frame, BK_EVENT_NOTE_OFF, 0, 0, hz, 0.0f }; return e; }
-static bk_event param(int frame, int p, float v) { bk_event e = { frame, BK_EVENT_PARAM, 0, p, v, 0.0f }; return e; }
-static bk_event all_off(int frame) { bk_event e = { frame, BK_EVENT_ALL_NOTES_OFF, 0, 0, 0.0f, 0.0f }; return e; }
+static bk_event on(int frame, float hz) { bk_event e = { frame, BK_EVENT_NOTE_ON, 0, 0, hz, 1.0f, 0.0f, 0.0f }; return e; }
+static bk_event off(int frame, float hz) { bk_event e = { frame, BK_EVENT_NOTE_OFF, 0, 0, hz, 0.0f, 0.0f, 0.0f }; return e; }
+static bk_event param(int frame, int p, float v) { bk_event e = { frame, BK_EVENT_PARAM, 0, p, v, 0.0f, 0.0f, 0.0f }; return e; }
+static bk_event all_off(int frame) { bk_event e = { frame, BK_EVENT_ALL_NOTES_OFF, 0, 0, 0.0f, 0.0f, 0.0f, 0.0f }; return e; }
 
 static void test_sample_accuracy(void) {
     static float out[512];
@@ -124,7 +124,7 @@ static void test_containers(void) {
 }
 
 static void test_transport(void) {
-    bk_transport t = { 120.0, 0.0, 1, 4, 4 };
+    bk_transport t = { 120.0, 0.0, 1, 4, 4, NULL };
     bk_transport_advance(&t, 24000, SR);
     CHECK(fabs(t.beat - 1.0) < 1e-12, "advance: half a second at 120 is one beat");
     t.playing = 0;
@@ -136,7 +136,7 @@ static void test_transport(void) {
     float *o[4] = { out[0], out[1], out[2], out[3] };
     void *u = bk_unit_new(&bk_step_sequencer_class, SR);
     bk_step_sequencer_class.set_param(u, BK_STEP_SEQUENCER_SYNC, 10.0f);   /* a step per beat */
-    t = (bk_transport){ 90.0, 2.5, 1, 4, 4 };
+    t = (bk_transport){ 90.0, 2.5, 1, 4, 4, NULL };
     bk_unit_process_events(&bk_step_sequencer_class, u, NULL, o, 480, NULL, 0, &t);
     CHECK(bk_step_sequencer_current_step((bk_step_sequencer *)u) == 2, "step at beat 2.5: %d",
           bk_step_sequencer_current_step((bk_step_sequencer *)u));
@@ -168,7 +168,7 @@ static void test_transport(void) {
     if (mix) {
         u = bk_unit_new(mix, SR);
         static float i0[256], l[256], r[256];
-        t = (bk_transport){ 100.0, 7.25, 1, 4, 4 };
+        t = (bk_transport){ 100.0, 7.25, 1, 4, 4, NULL };
         bk_unit_process_events(mix, u, (const float *const[]){ i0 }, (float *[]){ l, r }, 256, NULL, 0, &t);
         CHECK(bk_mod_delay_class.get_param(bk_mixer_insert_unit(mix, u, md, 0), BK_MOD_DELAY_TEMPO) == 100.0f,
               "insert follows the tempo");

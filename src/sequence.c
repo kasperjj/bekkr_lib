@@ -26,8 +26,12 @@ typedef struct {
     int n, cap;
 } lane_t;
 
+typedef struct { double beat; bk_harmony h; } marker_t;
+
 struct bk_sequence {
     double length;
+    marker_t *marks;
+    int nm, capm;
     bk_seq_note *notes;
     int n, cap;
     lane_t *lanes;
@@ -60,6 +64,7 @@ void bk_sequence_clear(bk_sequence *s) {
     for (int i = 0; i < s->nl; i++) free(s->lanes[i].pts);
     s->n = 0;
     s->nl = 0;
+    s->nm = 0;
 }
 
 void bk_sequence_free(bk_sequence *s) {
@@ -67,6 +72,7 @@ void bk_sequence_free(bk_sequence *s) {
     bk_sequence_clear(s);
     free(s->notes);
     free(s->lanes);
+    free(s->marks);
     free(s);
 }
 
@@ -77,6 +83,9 @@ bk_sequence *bk_sequence_clone(const bk_sequence *s) {
     if (s->n && !grow((void **)&c->notes, &c->cap, s->n, sizeof(bk_seq_note))) goto oom;
     if (s->n) memcpy(c->notes, s->notes, (size_t)s->n * sizeof(bk_seq_note));
     c->n = s->n;
+    if (s->nm && !grow((void **)&c->marks, &c->capm, s->nm, sizeof(marker_t))) goto oom;
+    if (s->nm) memcpy(c->marks, s->marks, (size_t)s->nm * sizeof(marker_t));
+    c->nm = s->nm;
     if (s->nl && !grow((void **)&c->lanes, &c->capl, s->nl, sizeof(lane_t))) goto oom;
     for (int i = 0; i < s->nl; i++) {
         lane_t *d = &c->lanes[i];
@@ -227,8 +236,41 @@ float bk_sequence_lane_value(const bk_sequence *s, int lane, double beat) {
     return lane_eval(&s->lanes[lane], beat);
 }
 
+bk_status bk_sequence_add_harmony(bk_sequence *s, double beat, const bk_harmony *h) {
+    if (!s || !h || !(beat >= 0.0) || !isfinite(beat)) return BK_ERR_ARGUMENT;
+    bk_harmony c = *h;
+    if (c.chord_size < 0) c.chord_size = 0;
+    if (c.chord_size > BK_HARMONY_MAX_CHORD) c.chord_size = BK_HARMONY_MAX_CHORD;
+    c.key = ((c.key % 12) + 12) % 12;
+    int at = 0;
+    while (at < s->nm && s->marks[at].beat < beat) at++;
+    if (at < s->nm && s->marks[at].beat == beat) { s->marks[at].h = c; return BK_OK; }
+    if (!grow((void **)&s->marks, &s->capm, s->nm + 1, sizeof(marker_t))) return BK_ERR_OUT_OF_MEMORY;
+    memmove(s->marks + at + 1, s->marks + at, (size_t)(s->nm - at) * sizeof(marker_t));
+    s->marks[at] = (marker_t){ beat, c };
+    s->nm++;
+    return BK_OK;
+}
+
+int bk_sequence_num_harmonies(const bk_sequence *s) { return s ? s->nm : 0; }
+
+const bk_harmony *bk_sequence_harmony_at(const bk_sequence *s, double beat) {
+    if (!s || s->nm == 0) return NULL;
+    int lo = 0, hi = s->nm;   /* first marker after beat */
+    while (lo < hi) {
+        int m = (lo + hi) / 2;
+        if (s->marks[m].beat <= beat) lo = m + 1; else hi = m;
+    }
+    return &s->marks[lo > 0 ? lo - 1 : s->nm - 1].h;
+}
+
 bk_status bk_sequence_merge(bk_sequence *dst, const bk_sequence *src, double offset) {
     if (!dst || !src || !isfinite(offset)) return BK_ERR_ARGUMENT;
+    for (int i = 0; i < src->nm; i++) {
+        if (src->marks[i].beat + offset < 0.0) continue;
+        bk_status st = bk_sequence_add_harmony(dst, src->marks[i].beat + offset, &src->marks[i].h);
+        if (st != BK_OK) return st;
+    }
     for (int i = 0; i < src->n; i++) {
         const bk_seq_note *n = &src->notes[i];
         if (n->start + offset < 0.0) continue;
@@ -277,6 +319,8 @@ struct bk_sequence_player {
     double expected;                 /* where the next block should start */
     int    clock;                    /* frames since playing began, mod resolution:
                                         the ramp grid doesn't depend on block size */
+    bk_harmony harmony;              /* the marker in effect, copied */
+    int    has_harmony;
     float lane_last[BK_SEQ_MAX_LANES];
     unsigned char lane_sent[BK_SEQ_MAX_LANES];
     int dropped;
@@ -364,6 +408,10 @@ static void retire(bk_sequence_player *p, bk_sequence *s) {
 
 int bk_sequence_player_dropped(const bk_sequence_player *p) { return p ? p->dropped : 0; }
 
+const bk_harmony *bk_sequence_player_harmony(const bk_sequence_player *p) {
+    return p && p->has_harmony ? &p->harmony : NULL;
+}
+
 void bk_sequence_player_reset(bk_sequence_player *p) {
     if (!p) return;
     p->nsounding = 0;
@@ -374,7 +422,7 @@ void bk_sequence_player_reset(bk_sequence_player *p) {
 static void emit(bk_sequence_player *p, int frame, int type, int target, int param,
                  float value, float velocity) {
     if (p->nscratch >= SCRATCH) { p->dropped++; return; }
-    p->scratch[p->nscratch++] = (bk_event){ frame, (int16_t)type, (int16_t)target, param, value, velocity };
+    p->scratch[p->nscratch++] = (bk_event){ frame, (int16_t)type, (int16_t)target, param, value, velocity, 0.0f, 0.0f };
 }
 
 static int frame_of(const bk_sequence_player *p, double beat) {
@@ -597,6 +645,9 @@ int bk_sequence_player_render(bk_sequence_player *p, const bk_transport *t, int 
     if (p->cur) {
         int fs = sa <= p->b0 ? 0 : frame_of(p, sa);
         play(p, p->cur, sa, b1, fs, frames);
+        const bk_harmony *h = bk_sequence_harmony_at(p->cur, seq_pos(p, p->cur, sa));
+        p->has_harmony = h != NULL;
+        if (h) p->harmony = *h;
     }
     for (int i = p->nsounding - 1; i >= 0; i--)
         if (p->sounding[i].end < b1 - FRAME_TOL * bpf) release(p, i, frame_of(p, p->sounding[i].end));

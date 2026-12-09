@@ -93,6 +93,11 @@ int bk_engine_event(bk_engine *e, const bk_event *event, double when);
 int bk_engine_note_on(bk_engine *e, int target, float key, float velocity, double when);
 int bk_engine_note_off(bk_engine *e, int target, float key, double when);
 int bk_engine_param(bk_engine *e, int target, int param, float value, double when);
+/* Fires sound effect `effect` of the bk_sfx unit at `target` (its strip
+ * in a mixer), at x, y relative to the listener, `pitch` semitones off
+ * its key. Quantize it to land effects on the music's grid. */
+int bk_engine_sfx(bk_engine *e, int target, int effect, float x, float y, float pitch,
+                  float velocity, double when);
 
 int bk_engine_play(bk_engine *e, int playing);
 /* Moves the song position; the players release what they hold. */
@@ -115,6 +120,13 @@ int bk_engine_player_loop(bk_engine *e, int player, int loop);
 /* Song beat where a looping player's sequence starts (bar 1 of it). */
 int bk_engine_player_origin(bk_engine *e, int player, double beat);
 
+/* Harmony: the engine passes the current harmony to every unit (through
+ * the transport) and reports it in bk_engine_time. It comes from the
+ * harmony markers of the sequence on `player` (default 0; -1: none);
+ * when that has none, from the last bk_engine_harmony (NULL clears it). */
+int bk_engine_harmony_player(bk_engine *e, int player);
+int bk_engine_harmony(bk_engine *e, const bk_harmony *h);
+
 /* Frees the sequences the engine has finished with. Call it from one
  * thread at a time, e.g. once per game frame. */
 void bk_engine_collect(bk_engine *e);
@@ -130,6 +142,8 @@ typedef struct bk_music_time {
     int      bar;             /* 0-based */
     double   beat_in_bar;     /* 0 .. beats_per_bar, in beats of the time signature */
     int      beats_per_bar, beat_unit;
+    int      has_harmony;     /* harmony below is valid */
+    bk_harmony harmony;       /* key, scale and the chord playing now */
 } bk_music_time;
 
 /* Where the music was at the end of the last block. */
