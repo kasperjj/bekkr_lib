@@ -277,6 +277,29 @@ bk_engine_play(e, 1);
                       bk_engine_collect(e);   /* frees finished sequences */
 ```
 
+**Macros** turn one game value into many musical moves. A macro is a
+control from 0 to 1 that the game sets (at once, gliding over seconds,
+or from the next beat or bar); each of its mappings moves a param, or a
+player's note density, across a window of the macro's range. One
+"tension" macro can fade the bass in first, then the kick, then the
+hats (equal-power fades, so mirrored layers crossfade evenly), fill the
+drums in from their downbeats out, open a filter and dry the reverb:
+
+```c
+int tension = bk_engine_add_macro(e, 0.1f);
+bk_macro_map kick = { BK_MACRO_PARAM, 0, bk_mixer_param_index(mix, kick_strip, BK_MIXER_LEVEL),
+                      0.3f, 0.6f, -80.0f, -13.0f, BK_MACRO_FADE };
+bk_macro_map hats = { BK_MACRO_DENSITY, music, hat_strip, 0.4f, 1.0f, 0.5f, 1.0f, BK_MACRO_LINEAR };
+bk_engine_macro_map(e, tension, &kick);
+bk_engine_macro_map(e, tension, &hats);
+...
+bk_engine_macro(e, tension, 1.0f, 2.4, BK_NEXT_BAR);   /* the fight starts: build over a bar */
+```
+
+Note density (`bk_sequence_player_set_density`) thins a part without
+rewriting it: off-beat notes go first, downbeats last, always the same
+ones, so a rising density only adds notes.
+
 The engine also knows the harmony: `bk_seq_progression` writes a
 harmony marker (key, scale, chord) for each chord, the engine follows
 the markers of the music player's sequence (or a harmony the game sets
@@ -321,7 +344,8 @@ bk_engine_sfx(e, strip, laser, enemy_x, enemy_y, 0.0f, 0.8f, BK_NOW);
 `bekkr/sfx_recipes.h` has synthesized effects that need no samples:
 coin, laser, jump, blip, footstep, hit and explosion. `examples/game.c`
 plays a simulated minute of a game: generative music that switches
-between an exploring and a combat loop on the bar, footsteps, tuned
+between an exploring and a combat loop on the bar, with a tension macro
+bringing its layers in and out as danger builds and fades, footsteps, tuned
 coins on the beat, enemy fire placed around the player, and impacts on
 a strip of their own that the music ducks under.
 

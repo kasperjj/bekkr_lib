@@ -4,11 +4,18 @@
  *
  * Copyright (c) 2026 Kasper Jeppe Jeppesen. MIT License, see LICENSE.
  *
- * The music is generative (A minor): a calm exploring loop of pad and
- * bells, and a combat loop that adds bass and drums. When enemies show
- * up the game asks for combat music at the next bar; when the last one
- * falls, for the calm loop again. Every loop's chords are written as
- * harmony markers, so the engine knows the chord at every moment.
+ * The music is generative (A minor), in two moods: an exploring loop
+ * and a combat loop with its own chords, each written with every layer
+ * (pad, bells, bass, kick, hats). When enemies show up the game asks
+ * for the combat loop at the next bar; when the last one falls, for the
+ * exploring one again. Every loop's chords are written as harmony
+ * markers, so the engine knows the chord at every moment.
+ *
+ * Within a mood, one macro, tension, decides how much of it plays: as
+ * it rises the bass fades in, then the kick, then the hats, the drums
+ * and bells fill in from their downbeats out (note density), and the
+ * pad's reverb tightens. The game moves it: a little when danger is
+ * near, all the way as the fight starts, back down as enemies fall.
  *
  * The effects are all synthesized (bekkr/sfx_recipes.h) and played by
  * bk_sfx units on mixer strips of their own:
@@ -123,9 +130,9 @@ static const bk_unit_class *build_mix(const bk_unit_class *pad, const bk_unit_cl
     bk_mixer_set(m, s->pad, BK_MIXER_LEVEL, -3.0f);
     bk_mixer_set(m, s->bell, BK_MIXER_LEVEL, -3.0f);
     bk_mixer_set(m, s->bell, BK_MIXER_PAN, 0.2f);
-    bk_mixer_set(m, s->bass, BK_MIXER_LEVEL, -16.0f);
-    bk_mixer_set(m, s->kick, BK_MIXER_LEVEL, -13.0f);
-    bk_mixer_set(m, s->hat, BK_MIXER_LEVEL, -10.0f);
+    bk_mixer_set(m, s->bass, BK_MIXER_LEVEL, -80.0f);   /* bass, kick, hats: tension brings them in */
+    bk_mixer_set(m, s->kick, BK_MIXER_LEVEL, -80.0f);
+    bk_mixer_set(m, s->hat, BK_MIXER_LEVEL, -80.0f);
     bk_mixer_set(m, s->hat, BK_MIXER_PAN, -0.25f);
     bk_mixer_set(m, s->sfx, BK_MIXER_LEVEL, 0.0f);
 
@@ -164,7 +171,7 @@ static bk_sequence *compose(int combat, uint32_t seed, const strips *s) {
     const double len = 16.0;
     bk_sequence *seq = bk_sequence_new(len);
 
-    bk_seq_place pad = { 0.0, len, 4.0, 0.98, combat ? 0.8f : 0.6f, s->pad };
+    bk_seq_place pad = { 0.0, len, 4.0, 0.98, combat ? 0.75f : 0.6f, s->pad };
     bk_seq_progression(seq, KEY, SCALE, prog, 4, 4, 3, BK_VOICING_CLOSE, 1, &pad);   /* + markers */
     for (int bar = 0; bar < 4; bar++) {
         double t0 = 4.0 * bar;
@@ -173,13 +180,13 @@ static bk_sequence *compose(int combat, uint32_t seed, const strips *s) {
         bk_sequence *arp = bk_sequence_new(len);
         bk_seq_place ap = { t0, t0 + 4.0, combat ? 0.25 : 0.5, 0.5, 0.7f, s->bell };
         bk_seq_arpeggio(arp, chord, n, combat ? BK_ARP_UP_DOWN : BK_ARP_RANDOM, 2, &ap, rnd(&r));
-        bk_seq_thin(arp, combat ? 0.8f : 0.55f, rnd(&r));
+        bk_seq_thin(arp, 0.85f, rnd(&r));   /* tension thins them further */
         bk_seq_humanize(arp, 0.01, 0.2f, rnd(&r));
         bk_sequence_merge(seq, arp, 0.0);
         bk_sequence_free(arp);
-        if (combat) {   /* bass on a euclidean pulse, around the chord's root */
+        {   /* bass on a euclidean pulse, around the chord's root */
             int pulse[8];
-            bk_euclid(pulse, 8, 5, 0);
+            bk_euclid(pulse, 8, combat ? 5 : 3, 0);
             bk_sequence *bass = bk_sequence_new(len);
             bk_seq_place bp = { t0, t0 + 4.0, 0.5, 0.7, 0.9f, s->bass };
             bk_seq_walk(bass, KEY, SCALE, 1, -1, 2, 1, pulse, 8, &bp, rnd(&r));
@@ -188,13 +195,39 @@ static bk_sequence *compose(int combat, uint32_t seed, const strips *s) {
             bk_sequence_free(bass);
         }
     }
-    if (combat) {
-        bk_seq_place d = { 0.0, len, 0.25, 0.5, 1.0f, s->kick };
-        bk_seq_euclid(seq, 16, 5, 0, &d, 60.0f);
-        d.target = s->hat; d.velocity = 0.75f;
-        bk_seq_euclid(seq, 16, 11, 1, &d, 60.0f);
-    }
+    bk_seq_place d = { 0.0, len, 0.25, 0.5, 1.0f, s->kick };
+    bk_seq_euclid(seq, 16, combat ? 7 : 5, 0, &d, 60.0f);
+    d.target = s->hat; d.velocity = 0.75f;
+    bk_seq_euclid(seq, 16, combat ? 13 : 11, 1, &d, 60.0f);
     return seq;
+}
+
+/* ── Tension: one control for how much of the music plays ─────────── */
+
+static int map_tension(bk_engine *e, const bk_unit_class *mix, const strips *s, int player) {
+    int t = bk_engine_add_macro(e, 0.1f);
+    const struct { int strip; float from, to, level; } fades[3] = {
+        { s->bass, 0.15f, 0.45f, -16.0f },   /* the bass comes in first */
+        { s->kick, 0.3f, 0.6f, -13.0f },     /* then the kick */
+        { s->hat, 0.45f, 0.8f, -10.0f },     /* then the hats */
+    };
+    for (int i = 0; i < 3; i++) {
+        bk_macro_map m = { BK_MACRO_PARAM, 0, bk_mixer_param_index(mix, fades[i].strip, BK_MIXER_LEVEL),
+                           fades[i].from, fades[i].to, -80.0f, fades[i].level, BK_MACRO_FADE };
+        bk_engine_macro_map(e, t, &m);
+    }
+    const struct { int strip; float from, lo; } dens[3] = {
+        { s->kick, 0.3f, 0.3f }, { s->hat, 0.45f, 0.5f }, { s->bell, 0.0f, 0.4f },
+    };
+    for (int i = 0; i < 3; i++) {   /* drums and bells fill in from the downbeats out */
+        bk_macro_map m = { BK_MACRO_DENSITY, player, dens[i].strip, dens[i].from, 1.0f, dens[i].lo, 1.0f,
+                           BK_MACRO_LINEAR };
+        bk_engine_macro_map(e, t, &m);
+    }
+    bk_macro_map verb = { BK_MACRO_PARAM, 0, bk_mixer_send_param_index(mix, s->pad, s->verb), 0.0f, 1.0f,
+                          -6.0f, -16.0f, BK_MACRO_LINEAR };   /* tighter as it builds */
+    bk_engine_macro_map(e, t, &verb);
+    return t;
 }
 
 /* ── The game ─────────────────────────────────────────────────────── */
@@ -223,6 +256,7 @@ int main(int argc, char **argv) {
     }
     if (mix->seed) mix->seed(bk_engine_unit(e), seed);
     int music = bk_engine_add_player(e);   /* player 0: also where the harmony comes from */
+    int tension = map_tension(e, mix, &s, music);
     bk_engine_tempo(e, TEMPO, BK_NOW);
     bk_engine_queue(e, music, compose(0, seed, &s), BK_NOW);
     bk_engine_play(e, 1);
@@ -233,6 +267,7 @@ int main(int argc, char **argv) {
     enemy foes[4];
     for (int i = 0; i < 4; i++) foes[i].alive = 0;
     double fight_at = 17.0, explode_at[4] = { 26.0, 30.5, 34.0, 38.0 };
+    int uneasy = 0;
 
     float ol[BLOCK], or_[BLOCK], peak = 0.0f;
     write_header(f, frames);
@@ -261,8 +296,13 @@ int main(int argc, char **argv) {
                 bk_engine_sfx(e, s.sfx, fx.fx[BK_SFX_JUMP], 0.0f, 0.0f, 0.0f, 0.9f, BK_NOW);
                 next_jump += 4.0 + 4.0 * frand(&r);
             }
+            if (!uneasy && game_t >= 10.0) {   /* something is near: the bass creeps in */
+                uneasy = 1;
+                bk_engine_macro(e, tension, 0.35f, 6.0, BK_NEXT_BAR);
+            }
             if (!combat && game_t >= fight_at && fight_at < 40.0) {   /* enemies arrive */
                 combat = 1;
+                bk_engine_macro(e, tension, 1.0f, 2.4, BK_NEXT_BAR);   /* full on over a bar */
                 for (int i = 0; i < 4; i++)
                     foes[i] = (enemy){ (i % 2 ? 1.0f : -1.0f) * (3.0f + 12.0f * frand(&r)),
                                        10.0f + 25.0f * frand(&r), game_t + 0.6 * i + frand(&r), 1 };
@@ -284,6 +324,8 @@ int main(int argc, char **argv) {
                     if (game_t >= explode_at[i]) {
                         bk_engine_sfx(e, s.impacts, fx.fx[BK_SFX_EXPLOSION], o->x, o->y, 0.0f, 1.0f, BK_NOW);
                         o->alive = 0;
+                        left--;
+                        if (left > 0) bk_engine_macro(e, tension, 0.55f + 0.15f * (float)left, 3.0, BK_NOW);
                     }
                 }
                 if (!left) {   /* the last one fell: calm again, from the next bar */
@@ -291,6 +333,7 @@ int main(int argc, char **argv) {
                     fight_at = 1e9;
                     next_coin = game_t + 1.5;
                     bk_engine_queue(e, music, compose(0, seed + 2, &s), BK_NEXT_BAR);
+                    bk_engine_macro(e, tension, 0.1f, 12.0, BK_NEXT_BAR);   /* settling down slowly */
                 }
             }
             if (game_t >= 54.0 && menu < 3 && game_t >= 54.0 + 0.6 * menu) {   /* menu blips */

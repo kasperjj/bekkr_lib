@@ -58,6 +58,8 @@ extern "C" {
 #define BK_ENGINE_QUEUE       1024   /* command slots */
 #define BK_ENGINE_SCHEDULED   256    /* quantized events waiting for their beat */
 #define BK_ENGINE_GROUP       8      /* sequences in one bk_engine_queue_group */
+#define BK_ENGINE_MAX_MACROS  8
+#define BK_ENGINE_MAX_MAPS    64     /* macro targets, all macros together */
 
 /* When a command lands: now, or on the next multiple of a number of
  * beats (on it if the music is exactly there). While the transport is
@@ -81,6 +83,47 @@ void bk_engine_free(bk_engine *e);
 void *bk_engine_unit(bk_engine *e);
 /* Adds a sequence player (setup only). Returns its index, or -1. */
 int  bk_engine_add_player(bk_engine *e);
+
+/* ── Macros ───────────────────────────────────────────────────────
+ *
+ * A macro is one control, 0 .. 1, that moves many things at once: the
+ * game sets "tension" and the drums fade in, the hats fill out, the pad
+ * opens and the reverb tightens. Each mapping covers a window of the
+ * macro's range (from .. to) and moves its target from lo to hi across
+ * it, staying at lo below the window and at hi above; two layers with
+ * mirrored fade windows crossfade at equal power.
+ *
+ * Targets: a param, through a param event (a mixer strip's fader,
+ * pan, send, insert or source param; anything bk_engine_param reaches),
+ * updated every 64 frames while the macro moves; or a player's note
+ * density (bk_sequence_player_set_density) for one event target, or all
+ * (-1), updated every block. */
+typedef enum bk_macro_kind {
+    BK_MACRO_PARAM = 0,    /* target: event target, param: param index */
+    BK_MACRO_DENSITY       /* target: player, param: event target whose notes thin, or -1 */
+} bk_macro_kind;
+
+typedef enum bk_macro_shape {
+    BK_MACRO_LINEAR = 0,   /* straight from lo to hi */
+    BK_MACRO_EXP,          /* in equal ratios (Hz, seconds); lo and hi > 0 */
+    BK_MACRO_FADE          /* lo, hi in dB: an equal-power fade (-80 is silence) */
+} bk_macro_shape;
+
+typedef struct bk_macro_map {
+    bk_macro_kind  kind;
+    int            target;
+    int            param;
+    float          from, to;   /* the part of the macro's range that moves it */
+    float          lo, hi;     /* its value at `from` and at `to` */
+    bk_macro_shape shape;
+} bk_macro_map;
+
+/* Adds a macro starting at `value` (setup only). Returns its index, or -1. */
+int bk_engine_add_macro(bk_engine *e, float value);
+/* Maps a macro to a target (setup only). BK_OK or BK_ERR_ARGUMENT. */
+bk_status bk_engine_macro_map(bk_engine *e, int macro, const bk_macro_map *map);
+/* The value a mapping gives at macro value `v`. */
+float bk_macro_map_value(const bk_macro_map *map, float v);
 
 /* Audio thread: runs `frames` samples (any count; split internally). `in`
  * feeds the root's inputs (NULL for none). */
@@ -120,6 +163,11 @@ int bk_engine_player_loop(bk_engine *e, int player, int loop);
 /* Song beat where a looping player's sequence starts (bar 1 of it). */
 int bk_engine_player_origin(bk_engine *e, int player, double beat);
 
+/* Moves macro `macro` to `value` (0 .. 1) over `seconds` (0: at once),
+ * starting at `when`: tension that builds over two bars from the next
+ * downbeat, or drops at once when the fight ends. */
+int bk_engine_macro(bk_engine *e, int macro, float value, double seconds, double when);
+
 /* Harmony: the engine passes the current harmony to every unit (through
  * the transport) and reports it in bk_engine_time. It comes from the
  * harmony markers of the sequence on `player` (default 0; -1: none);
@@ -142,6 +190,8 @@ typedef struct bk_music_time {
     int      bar;             /* 0-based */
     double   beat_in_bar;     /* 0 .. beats_per_bar, in beats of the time signature */
     int      beats_per_bar, beat_unit;
+    int      num_macros;
+    float    macro[BK_ENGINE_MAX_MACROS];   /* where each macro is now */
     int      has_harmony;     /* harmony below is valid */
     bk_harmony harmony;       /* key, scale and the chord playing now */
 } bk_music_time;
