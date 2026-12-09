@@ -16,6 +16,8 @@
 #define KNEE_DB  6.0
 #define SC_HP_HZ 80.0
 
+static const char *const k_sidechain[2] = { "Self", "Key" };
+
 static const bk_param_info k_params[BK_GLUE_COMPRESSOR_NUM_PARAMS] = {
     { "threshold", "Threshold", "dB",
       "Level where it starts working. At 0 it barely engages; lower "
@@ -34,6 +36,10 @@ static const bk_param_info k_params[BK_GLUE_COMPRESSOR_NUM_PARAMS] = {
       "Parallel blend: 0 is dry, 1 fully compressed. In between keeps the "
       "transients while adding weight.",
       BK_PARAM_FLOAT, BK_CURVE_LINEAR, 0.0f, 1.0f, 1.0f, 0, NULL },
+    { "sidechain", "Sidechain", "",
+      "What the detector listens to: the mix itself, or the key inputs (e.g. "
+      "a kick or a voice-over pushing the bus down).",
+      BK_PARAM_ENUM, BK_CURVE_LINEAR, 0.0f, 1.0f, 0.0f, 2, k_sidechain },
 };
 
 static void update_derived(bk_glue_compressor *g, int param) {
@@ -85,14 +91,24 @@ float bk_glue_compressor_get_gain_reduction_db(const bk_glue_compressor *g) {
 }
 
 void bk_glue_compressor_tick(bk_glue_compressor *g, float *l, float *r) {
+    bk_glue_compressor_tick_key(g, l, r, *l, *r);
+}
+
+void bk_glue_compressor_tick_key(bk_glue_compressor *g, float *l, float *r,
+                                 float key_l, float key_r) {
     double dry_l = (double)*l;
     double dry_r = (double)*r;
+    double det_l = dry_l, det_r = dry_r;
+    if (g->params[BK_GLUE_COMPRESSOR_SIDECHAIN] >= 0.5f) {
+        det_l = key_l == key_l ? (double)key_l : 0.0;
+        det_r = key_r == key_r ? (double)key_r : 0.0;
+    }
 
     /* Detector highpass: y[n] = α(y[n-1] + x[n] - x[n-1]). */
-    double sc_l = g->sc_alpha * (g->sc_hp_l + dry_l - g->sc_x_l);
-    double sc_r = g->sc_alpha * (g->sc_hp_r + dry_r - g->sc_x_r);
-    g->sc_x_l = dry_l;
-    g->sc_x_r = dry_r;
+    double sc_l = g->sc_alpha * (g->sc_hp_l + det_l - g->sc_x_l);
+    double sc_r = g->sc_alpha * (g->sc_hp_r + det_r - g->sc_x_r);
+    g->sc_x_l = det_l;
+    g->sc_x_r = det_r;
     g->sc_hp_l = sc_l;
     g->sc_hp_r = sc_r;
 
@@ -138,6 +154,17 @@ void bk_glue_compressor_process(bk_glue_compressor *g, const float *in_l, const 
     }
 }
 
+void bk_glue_compressor_process_key(bk_glue_compressor *g, const float *in_l, const float *in_r,
+                                    const float *key_l, const float *key_r,
+                                    float *out_l, float *out_r, int frames) {
+    for (int i = 0; i < frames; i++) {
+        float l = in_l[i], r = in_r[i];
+        bk_glue_compressor_tick_key(g, &l, &r, key_l ? key_l[i] : l, key_r ? key_r[i] : r);
+        out_l[i] = l;
+        out_r[i] = r;
+    }
+}
+
 /* ── Generic interface ────────────────────────────────────────────── */
 
 static bk_status g_init(const bk_unit_class *cls, void *u, float sr, void *mem, size_t size) {
@@ -153,8 +180,17 @@ static float g_get(const void *u, int p) {
     return bk_glue_compressor_get_param((const bk_glue_compressor *)u, p);
 }
 static void  g_process(void *u, const float *const *in, float *const *out, int n) {
-    bk_glue_compressor_process((bk_glue_compressor *)u, in[0], in[1], out[0], out[1], n);
+    bk_glue_compressor_process_key((bk_glue_compressor *)u, in[0], in[1], in[2], in[3],
+                                   out[0], out[1], n);
 }
+
+static const bk_port_info k_inputs[4] = {
+    { "in_left", "In L", "", "Left input.", BK_PORT_AUDIO, -1.0f, 1.0f },
+    { "in_right", "In R", "", "Right input.", BK_PORT_AUDIO, -1.0f, 1.0f },
+    { "key_left", "Key L", "", "Sidechain left: heard by the detector when sidechain is key.",
+      BK_PORT_KEY, -1.0f, 1.0f },
+    { "key_right", "Key R", "", "Sidechain right.", BK_PORT_KEY, -1.0f, 1.0f },
+};
 
 static void *g_meter(void *u, int index, bk_meter_kind *kind) {
     if (index != 0) return NULL;
@@ -171,8 +207,9 @@ const bk_unit_class bk_glue_compressor_class = {
         "touch of warmth when pushed.",
     .references = "D. Giannoulis, M. Massberg and J. D. Reiss, \"Digital Dynamic Range "
         "Compressor Design—A Tutorial and Analysis\", J. Audio Eng. Soc. 60(6), 2012.",
-    .num_inputs = 2,
+    .num_inputs = 4,
     .num_outputs = 2,
+    .inputs = k_inputs,
     .num_params = BK_GLUE_COMPRESSOR_NUM_PARAMS,
     .params = k_params,
     .state_size = sizeof(bk_glue_compressor),

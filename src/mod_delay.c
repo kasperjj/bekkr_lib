@@ -172,6 +172,11 @@ static void  g_process(void *u, const float *const *in, float *const *out, int n
     bk_mod_delay_process((bk_mod_delay *)u, in[0], out, n);
 }
 
+/* Follow the host's tempo (the taps have no beat phase to lock). */
+static void g_transport(void *u, const bk_transport *t) {
+    if (t->tempo > 0.0) bk_mod_delay_set_param((bk_mod_delay *)u, BK_MOD_DELAY_TEMPO, (float)t->tempo);
+}
+
 const bk_unit_class bk_mod_delay_class = {
     .id = "mod_delay",
     .name = "Mod Delay",
@@ -193,4 +198,5 @@ const bk_unit_class bk_mod_delay_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .transport = g_transport,
 };

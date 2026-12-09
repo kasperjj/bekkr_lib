@@ -227,6 +227,13 @@ static void  g_note_on(void *u, float hz, float vel) {
 }
 static void  g_seed(void *u, uint32_t sd) { bk_step_sequencer_seed((bk_step_sequencer *)u, sd); }
 
+/* Follow the host: its tempo always, its beat while it plays. */
+static void g_transport(void *u, const bk_transport *t) {
+    bk_step_sequencer *x = (bk_step_sequencer *)u;
+    if (t->tempo > 0.0) bk_step_sequencer_set_param(x, BK_STEP_SEQUENCER_TEMPO, (float)t->tempo);
+    if (t->playing && bk_transport_off_grid(x->beat, t->beat, x->beat_inc)) bk_step_sequencer_sync(x, t->beat);
+}
+
 const bk_unit_class bk_step_sequencer_class = {
     .id = "step_sequencer",
     .name = "Step Sequencer",
@@ -248,6 +255,7 @@ const bk_unit_class bk_step_sequencer_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .transport = g_transport,
     .note_on = g_note_on,
     .seed = g_seed,
 };

@@ -37,7 +37,7 @@ static void print_ports(const bk_unit_class *c) {
         for (int i = 0; i < n; i++) {
             const bk_port_info *p = dir ? bk_unit_output(c, i) : bk_unit_input(c, i);
             printf("| %s `%s` | %s | %g … %g%s%s | %s |\n", dir ? "out" : "in", p->id,
-                   p->kind == BK_PORT_CONTROL ? "control" : "audio", p->min, p->max,
+                   p->kind == BK_PORT_CONTROL ? "control" : p->kind == BK_PORT_KEY ? "key" : "audio", p->min, p->max,
                    p->unit[0] ? " " : "", p->unit, p->description);
         }
     }

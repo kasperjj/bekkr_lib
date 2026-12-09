@@ -31,6 +31,7 @@ typedef struct { int strip; const bk_unit_class *cls; char *name; } m_insert;
 typedef struct { int is_source, handle, param; float value; } m_set;
 typedef struct { int is_source, handle, param; } m_expose;
 typedef struct { int from, bus, pre; float db; } m_send;
+typedef struct { int insert, from, pre; } m_key;
 
 struct bk_mixer_builder {
     char *id, *name;
@@ -40,6 +41,7 @@ struct bk_mixer_builder {
     m_set *sets; int num_sets, cap_sets;
     m_expose *exposes; int num_exposes, cap_exposes;
     m_send *sends; int num_sends, cap_sends;
+    m_key *keys; int num_keys, cap_keys;
 };
 
 static const char *const k_control_ids[BK_MIXER_NUM_CONTROLS] = {
@@ -137,6 +139,7 @@ void bk_mixer_builder_free(bk_mixer_builder *b) {
     for (int i = 0; i < b->num_strips; i++) free(b->strips[i].name);
     for (int i = 0; i < b->num_inserts; i++) free(b->inserts[i].name);
     free(b->strips); free(b->inserts); free(b->sets); free(b->exposes); free(b->sends);
+    free(b->keys);
     free(b->id); free(b->name);
     free(b);
 }
@@ -167,7 +170,7 @@ int bk_mixer_add_input(bk_mixer_builder *b, const char *name, int channels, int 
 int bk_mixer_insert(bk_mixer_builder *b, int strip, const bk_unit_class *cls, const char *name) {
     if (!ok(b)) return -1;
     if (!valid_strip(b, strip)) return fail(b, "bk_mixer_insert: no such strip", name);
-    if (!cls || cls->num_inputs < 1 || cls->num_outputs < 1)
+    if (!cls || bk_unit_main_inputs(cls) < 1 || cls->num_outputs < 1)
         return fail(b, "insert needs audio in and out", name);
     if (!valid_name(name)) return fail(b, "insert name must be letters, digits, '_' or '-'", name);
     if (strcmp(name, "source") == 0 || strcmp(name, "send") == 0)
@@ -249,10 +252,13 @@ bk_status bk_mixer_set(bk_mixer_builder *b, int strip, bk_mixer_control control,
 /* Does following parents and sends from `s` reach `target`? */
 static int reaches(const bk_mixer_builder *b, int s, int target, int depth) {
     if (s == target) return 1;
-    if (depth > b->num_strips + b->num_sends) return 1;   /* already a loop */
+    if (depth > b->num_strips + b->num_sends + b->num_keys) return 1;   /* already a loop */
     if (b->strips[s].parent >= 0 && reaches(b, b->strips[s].parent, target, depth + 1)) return 1;
     for (int i = 0; i < b->num_sends; i++)
         if (b->sends[i].from == s && reaches(b, b->sends[i].bus, target, depth + 1)) return 1;
+    for (int i = 0; i < b->num_keys; i++)
+        if (b->keys[i].from == s && reaches(b, b->inserts[b->keys[i].insert].strip, target, depth + 1))
+            return 1;
     return 0;
 }
 
@@ -279,6 +285,32 @@ bk_status bk_mixer_send(bk_mixer_builder *b, int from, int bus, float level_db, 
     return BK_OK;
 }
 
+bk_status bk_mixer_sidechain(bk_mixer_builder *b, int insert, int from, int pre_fader) {
+    if (!ok(b)) return BK_ERR_ARGUMENT;
+    if (insert < 0 || insert >= b->num_inserts) {
+        fail(b, "bk_mixer_sidechain: no such insert", NULL);
+        return BK_ERR_ARGUMENT;
+    }
+    const m_insert *in = &b->inserts[insert];
+    if (bk_unit_main_inputs(in->cls) == in->cls->num_inputs) {
+        fail(b, "bk_mixer_sidechain: the insert has no key input", in->name);
+        return BK_ERR_ARGUMENT;
+    }
+    if (!valid_strip(b, from)) { fail(b, "bk_mixer_sidechain: no such strip", NULL); return BK_ERR_ARGUMENT; }
+    for (int i = 0; i < b->num_keys; i++)
+        if (b->keys[i].insert == insert) {
+            fail(b, "bk_mixer_sidechain: the insert already has a key", in->name);
+            return BK_ERR_ARGUMENT;
+        }
+    if (reaches(b, in->strip, from, 0)) {
+        fail(b, "bk_mixer_sidechain: the key would loop back", b->strips[from].name);
+        return BK_ERR_ARGUMENT;
+    }
+    if (!GROW(b, keys, num_keys, cap_keys)) { fail(b, "out of memory", NULL); return BK_ERR_ARGUMENT; }
+    b->keys[b->num_keys++] = (m_key){ insert, from, pre_fader ? 1 : 0 };
+    return BK_OK;
+}
+
 /* ── Compiled mixer ───────────────────────────────────────────────── */
 
 typedef struct {
@@ -302,6 +334,7 @@ typedef struct {
 typedef struct {
     const mixer_def *d;
     float *values;              /* mixer param values (solo is kept here) */
+    bk_held_notes *held;        /* per strip: notes its source holds */
     void *patch;
 } mixer_inst;
 
@@ -312,7 +345,8 @@ static const mixer_def *mdef(const bk_unit_class *cls) { return (const mixer_def
 static size_t m_memory_size(const bk_unit_class *cls, float sr) {
     const mixer_def *d = mdef(cls);
     size_t pm = d->patch->memory_size ? d->patch->memory_size(d->patch, sr) : 0;
-    return ALIGN16((size_t)d->cls.num_params * sizeof(float)) + ALIGN16(d->patch->state_size) + pm;
+    return ALIGN16((size_t)d->cls.num_params * sizeof(float)) +
+           ALIGN16((size_t)d->num_strips * sizeof(bk_held_notes)) + ALIGN16(d->patch->state_size) + pm;
 }
 
 static int solo_audible(const mixer_inst *m, int s) {
@@ -346,6 +380,9 @@ static bk_status m_init(const bk_unit_class *cls, void *u, float sr, void *mem, 
     m->d = d;
     m->values = (float *)p;
     p += ALIGN16((size_t)d->cls.num_params * sizeof(float));
+    m->held = (bk_held_notes *)p;
+    memset(m->held, 0, (size_t)d->num_strips * sizeof(bk_held_notes));
+    p += ALIGN16((size_t)d->num_strips * sizeof(bk_held_notes));
     m->patch = p;
     memset(m->patch, 0, d->patch->state_size);
     p += ALIGN16(d->patch->state_size);
@@ -360,6 +397,7 @@ static bk_status m_init(const bk_unit_class *cls, void *u, float sr, void *mem, 
 
 static void m_reset(void *u) {
     mixer_inst *m = (mixer_inst *)u;
+    memset(m->held, 0, (size_t)m->d->num_strips * sizeof(bk_held_notes));
     m->d->patch->reset(m->patch);
 }
 
@@ -393,6 +431,47 @@ static int m_active(const void *u) {
 static void m_seed(void *u, uint32_t seed) {
     mixer_inst *m = (mixer_inst *)u;
     if (m->d->patch->seed) m->d->patch->seed(m->patch, seed);
+}
+
+/* An event for the source of strip `s`. Notes are remembered, so
+ * all-notes-off can release them through a plain unit's note_off. */
+static void source_event(mixer_inst *m, int s, const bk_event *e) {
+    const mixer_def *d = m->d;
+    if (s < 0 || s >= d->num_strips || d->source_node[s] < 0) return;
+    const bk_unit_class *c = bk_patch_node_class(d->patch, d->source_node[s]);
+    void *u = bk_patch_node(d->patch, m->patch, d->source_node[s]);
+    bk_held_notes *h = &m->held[s];
+    bk_event inner = *e;
+    inner.target = 0;
+    if (e->type == BK_EVENT_NOTE_ON) bk_held_add(h, e->value);
+    else if (e->type == BK_EVENT_NOTE_OFF) bk_held_remove(h, e->value);
+    else if (e->type == BK_EVENT_ALL_NOTES_OFF) {
+        if (c->note_off)
+            while (h->count > 0) c->note_off(u, h->note[--h->count]);
+        h->count = 0;
+    }
+    bk_unit_event(c, u, &inner);
+}
+
+/* Events: target 0 is the mixer itself (its params; all-notes-off goes
+ * to every source); a source channel's strip addresses its unit. */
+static void m_event(void *u, const bk_event *e) {
+    mixer_inst *m = (mixer_inst *)u;
+    const mixer_def *d = m->d;
+    if (e->target == 0) {
+        if (e->type == BK_EVENT_PARAM) {
+            m_set_param(u, e->param, e->value);
+        } else if (e->type == BK_EVENT_ALL_NOTES_OFF) {
+            for (int s = 0; s < d->num_strips; s++) source_event(m, s, e);
+        }
+        return;
+    }
+    source_event(m, e->target, e);
+}
+
+static void m_transport(void *u, const bk_transport *t) {
+    mixer_inst *m = (mixer_inst *)u;
+    m->d->patch->transport(m->patch, t);
 }
 
 static void free_def(mixer_def *d) {
@@ -564,9 +643,10 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
         for (int i = 0; i < b->num_inserts; i++) {
             const m_insert *in = &b->inserts[i];
             if (in->strip != s) continue;
-            stage_t sg = { { -1, -1 }, 0, in->cls->num_inputs };
+            const int main_in = bk_unit_main_inputs(in->cls);
+            stage_t sg = { { -1, -1 }, 0, main_in };
             int out_w;
-            if (c->width == 2 && in->cls->num_inputs == 1) {
+            if (c->width == 2 && main_in == 1) {
                 if (in->cls->num_outputs != 1) {
                     fail(b, "a mono-in, stereo-out insert cannot go on a stereo path", in->name);
                     goto failed;
@@ -635,6 +715,29 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
         stage_t sst = { { sn, -1 }, 0, 2 };
         connect_into(pb, &sst, (tap_t){ ch, o, ch, o + 1, 2 });
         connect_into(pb, &cs[sd->bus].entry, (tap_t){ sn, 0, sn, 1, 2 });
+    }
+    /* sidechains: the key strip's channel into the insert's key inputs */
+    for (int i = 0; i < b->num_keys; i++) {
+        const m_key *k = &b->keys[i];
+        const bk_unit_class *ic = b->inserts[k->insert].cls;
+        const int main_in = bk_unit_main_inputs(ic), nkey = ic->num_inputs - main_in;
+        const int ch = cs[k->from].channel, o = k->pre ? 2 : 0;
+        const int n0 = ins_node[2 * k->insert], n1 = ins_node[2 * k->insert + 1];
+        if (n1 >= 0) {                     /* a mono insert doubled: one side each */
+            bk_patch_connect(pb, ch, o, n0, main_in);
+            bk_patch_connect(pb, ch, o + 1, n1, main_in);
+        } else if (nkey >= 2) {
+            bk_patch_connect(pb, ch, o, n0, main_in);
+            bk_patch_connect(pb, ch, o + 1, n0, main_in + 1);
+        } else {                           /* one key input: left + right */
+            bk_patch_connect(pb, ch, o, n0, main_in);
+            bk_patch_connect(pb, ch, o + 1, n0, main_in);
+        }
+        for (int p = 0; p < ic->num_params; p++)
+            if (strcmp(ic->params[p].id, "sidechain") == 0) {
+                bk_patch_set(pb, n0, p, ic->params[p].max);
+                if (n1 >= 0) bk_patch_set(pb, n1, p, ic->params[p].max);
+            }
     }
     for (int i = 0; i < b->num_sets; i++) {
         const m_set *st = &b->sets[i];
@@ -818,6 +921,8 @@ const bk_unit_class *bk_mixer_build(bk_mixer_builder *b) {
     d->cls.process = m_process;
     d->cls.active = m_active;
     d->cls.seed = m_seed;
+    d->cls.event = m_event;
+    d->cls.transport = patch->transport ? m_transport : NULL;
 
     free(cs);
     free(ins_node);

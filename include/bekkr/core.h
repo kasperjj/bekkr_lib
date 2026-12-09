@@ -118,7 +118,10 @@ typedef struct bk_delay_line {
 
 typedef enum bk_port_kind {
     BK_PORT_AUDIO = 0,
-    BK_PORT_CONTROL
+    BK_PORT_CONTROL,
+    BK_PORT_KEY       /* sidechain: an audio input that steers the unit (what a
+                         compressor listens to) without being heard. Key
+                         inputs come after a unit's main inputs. */
 } bk_port_kind;
 
 typedef struct bk_port_info {
@@ -156,6 +159,39 @@ typedef struct bk_port_info {
  *
  * Unit definitions use designated initializers, so fields added later
  * default to NULL/0. */
+
+/* ── Events and transport ─────────────────────────────────────────── */
+
+/* A time-stamped instruction for a unit, delivered at an exact sample by
+ * bk_unit_process_events(). */
+typedef enum bk_event_type {
+    BK_EVENT_NOTE_ON = 0,    /* value: Hz, velocity: 0 .. 1 */
+    BK_EVENT_NOTE_OFF,       /* value: Hz */
+    BK_EVENT_PARAM,          /* param: index, value: new value */
+    BK_EVENT_ALL_NOTES_OFF   /* release every held note */
+} bk_event_type;
+
+typedef struct bk_event {
+    int32_t frame;     /* sample offset in the block, 0 .. frames-1 */
+    int16_t type;      /* bk_event_type */
+    int16_t target;    /* where inside the receiver: 0 = the unit itself;
+                          a mixer reads it as the strip of a source channel */
+    int32_t param;     /* BK_EVENT_PARAM: param index */
+    float   value;     /* note frequency in Hz, or the param value */
+    float   velocity;  /* BK_EVENT_NOTE_ON */
+} bk_event;
+
+/* The host's musical clock, as it stands at the first sample of a block. */
+typedef struct bk_transport {
+    double tempo;          /* BPM, > 0 */
+    double beat;           /* position in quarter notes from the song start */
+    int    playing;        /* nonzero while the song runs */
+    int    beats_per_bar;  /* time signature, e.g. 3 for 3/4 (0 means 4) */
+    int    beat_unit;      /* e.g. 4 for 3/4 (0 means 4) */
+} bk_transport;
+
+/* Moves `t` on by `frames` samples at its tempo, while playing. */
+void bk_transport_advance(bk_transport *t, int frames, float sample_rate);
 
 /* Kinds of meter a unit can carry (see the class's `meter` hook). */
 typedef enum bk_meter_kind {
@@ -243,6 +279,19 @@ typedef struct bk_unit_class {
      * bk_level_meter, bk_loudness_meter or bk_gr_meter (bekkr/meter.h) by
      * kind; read it with that meter's _read() from any thread. */
     void *(*meter)(void *unit, int index, bk_meter_kind *kind);
+
+    /* Optional: handle an event (see bk_event). NULL means the default:
+     * note events go to note_on/note_off, param events to set_param,
+     * all-notes-off is ignored. Containers (patch, poly, mixer) set it to
+     * route events inside. Called between process() calls, never
+     * during one. */
+    void  (*event)(void *unit, const bk_event *event);
+
+    /* Optional: follow the host's transport. Called before a block with
+     * the transport at its first sample. Tempo-synced units take the
+     * tempo and, while it plays, lock their beat position to it; when it
+     * stops they keep running at the last tempo. */
+    void  (*transport)(void *unit, const bk_transport *transport);
 } bk_unit_class;
 
 /* ── Registry ─────────────────────────────────────────────────────── */
@@ -281,6 +330,23 @@ float bk_param_modulate(const bk_param_info *info, float base, float amount);
  * call from the audio thread. The returned pointer is the unit itself,
  * usable with both the generic class functions and the typed API. */
 void *bk_unit_new(const bk_unit_class *cls, float sample_rate);
+
+/* Processes a block with events placed at their exact samples: the
+ * block is split at each event's frame, and the event is applied (with
+ * the class's event hook, or the default) before the sample it is
+ * stamped with. Events must be sorted by frame; frames outside the block
+ * are clamped into it. `transport`, if given, is passed to the class's
+ * transport hook first. Units with more than BK_MAX_SPLIT_PORTS inputs
+ * or outputs get every event at the block start instead. */
+#define BK_MAX_SPLIT_PORTS 32
+void bk_unit_process_events(const bk_unit_class *cls, void *unit,
+                            const float *const *in, float *const *out, int frames,
+                            const bk_event *events, int num_events,
+                            const bk_transport *transport);
+/* The unit's main inputs: its inputs before the first key input. */
+int bk_unit_main_inputs(const bk_unit_class *cls);
+/* Applies one event now (the class's event hook, or the default). */
+void bk_unit_event(const bk_unit_class *cls, void *unit, const bk_event *event);
 void  bk_unit_free(void *unit);
 
 /* ── Small helpers ────────────────────────────────────────────────── */

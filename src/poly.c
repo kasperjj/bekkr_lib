@@ -808,6 +808,23 @@ void bk_poly_class_free(const bk_unit_class *cls) {
     if (is_poly_class(cls)) def_free((poly_def *)cls);
 }
 
+static void p_event(void *u, const bk_event *e) {
+    switch (e->type) {
+    case BK_EVENT_NOTE_ON: p_note_on(u, e->value, e->velocity); break;
+    case BK_EVENT_NOTE_OFF: p_note_off(u, e->value); break;
+    case BK_EVENT_PARAM: p_set_param(u, e->param, e->value); break;
+    case BK_EVENT_ALL_NOTES_OFF: bk_poly_all_notes_off(u); break;
+    default: break;
+    }
+}
+
+/* Every voice follows the transport, sounding or not, so a voice picked
+ * up later is already in time. */
+static void p_transport(void *u, const bk_transport *t) {
+    poly_inst *p = (poly_inst *)u;
+    for (int k = 0; k < p->d->max_voices; k++) p->d->voice->transport(p->states[k], t);
+}
+
 const bk_unit_class *bk_poly_build(const bk_unit_class *voice, int max_voices,
                                    const char *id, const char *name) {
     if (!voice || !voice->note_on || !voice->process || !voice->init) return NULL;
@@ -878,5 +895,7 @@ const bk_unit_class *bk_poly_build(const bk_unit_class *voice, int max_voices,
     c->note_off = p_note_off;
     c->active = voice->active ? p_active : NULL;
     c->seed = p_seed;
+    c->event = p_event;
+    c->transport = voice->transport ? p_transport : NULL;
     return c;
 }

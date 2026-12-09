@@ -57,6 +57,8 @@
  *   bk_mixer_insert_set(m, plate, BK_PLATE_MIX, 1.0f);
  *   bk_mixer_send(m, keys, verb, -12.0f, 0);
  *   bk_mixer_insert(m, BK_MIXER_MASTER, &bk_glue_compressor_class, "glue");
+ *   int bass  = bk_mixer_add_source(m, "bass", bass_poly, BK_MIXER_MASTER);
+ *   bk_mixer_sidechain(m, bk_mixer_insert(m, bass, &bk_compressor_class, "duck"), kick, 0);
  *   bk_mixer_set(m, drums, BK_MIXER_LEVEL, -3.0f);
  *   const bk_unit_class *mix = bk_mixer_build(m);
  *   void *u = bk_unit_new(mix, 48000.0f);
@@ -126,6 +128,16 @@ bk_status bk_mixer_set(bk_mixer_builder *b, int strip, bk_mixer_control control,
  * before (1) the fader, at `level_db` (-80 .. 6). Becomes the param
  * "<from>.send.<bus>". Fails if it would make a loop. */
 bk_status bk_mixer_send(bk_mixer_builder *b, int from, int bus, float level_db, int pre_fader);
+
+/* Feeds a strip's signal, after (pre_fader = 0) or before (1) its fader,
+ * into the key (sidechain) inputs of `insert`, e.g. the kick into a
+ * compressor on the bass. The insert needs key inputs (BK_PORT_KEY); if
+ * it has a "sidechain" param, that is set to listen to the key (an
+ * explicit bk_mixer_insert_set still wins). A stereo key reaches a
+ * stereo insert's two key inputs, the two sides of a mono insert doubled
+ * on a stereo path, or is summed into a single key input. Fails if it
+ * would make a loop (the strip hears the insert's own output). */
+bk_status bk_mixer_sidechain(bk_mixer_builder *b, int insert, int from, int pre_fader);
 
 /* Validates and builds. NULL on error (see bk_mixer_error; the builder
  * is kept and must be freed); on success the builder is consumed. */

@@ -10,7 +10,7 @@
  *   snare ─┼─ drums bus ─────────────────────┐
  *   hat ───┘                                 │
  *   keys (pad poly) ─────────────────────────┼─ master: glue ─ limiter ─ out
- *   bass (legato sub) ───────────────────────┤
+ *   bass (legato sub): duck, keyed by the kick ┤
  *   verb bus: plate, 100 % wet  ◀── snare, keys, echo
  *   echo bus: delay, 100 % wet  ◀── hat, keys
  *
@@ -56,7 +56,7 @@ static void put_sample(FILE *f, float x) {
 
 /* ── The mix ──────────────────────────────────────────────────────── */
 
-typedef struct { int kick, snare, hat, keys, bass, drums, verb, echo, glue, lufs; } strips;
+typedef struct { int kick, snare, hat, keys, bass, drums, verb, echo, duck, glue, lufs; } strips;
 
 static const bk_unit_class *build_mix(const bk_unit_class *pad, const bk_unit_class *bass, strips *s) {
     bk_mixer_builder *m = bk_mixer_builder_new("mixdown", "Mixdown");
@@ -105,6 +105,14 @@ static const bk_unit_class *build_mix(const bk_unit_class *pad, const bk_unit_cl
     bk_mixer_send(m, s->keys, s->echo, -14.0f, 0);
     bk_mixer_send(m, s->hat, s->echo, -8.0f, 0);
     bk_mixer_send(m, s->echo, s->verb, -8.0f, 0);   /* echoes into the plate */
+
+    /* sidechain: the kick pushes the bass down, so the two don't pile up */
+    int duck = s->duck = bk_mixer_insert(m, s->bass, &bk_compressor_class, "duck");
+    bk_mixer_insert_set(m, duck, BK_COMPRESSOR_THRESHOLD, -24.0f);
+    bk_mixer_insert_set(m, duck, BK_COMPRESSOR_RATIO, 6.0f);
+    bk_mixer_insert_set(m, duck, BK_COMPRESSOR_ATTACK, 0.001f);
+    bk_mixer_insert_set(m, duck, BK_COMPRESSOR_RELEASE, 0.12f);
+    bk_mixer_sidechain(m, duck, s->kick, 1);   /* pre-fader: the kick's fader doesn't move it */
 
     /* master: glue, then the limiter last */
     int glue = s->glue = bk_mixer_insert(m, BK_MIXER_MASTER, &bk_glue_compressor_class, "glue");
@@ -185,30 +193,33 @@ int main(int argc, char **argv) {
     const int drums_solo = bk_mixer_param_index(mix, s.drums, BK_MIXER_SOLO);
     write_header(f, frames);
     float ol[BLOCK], or_[BLOCK], peak = 0.0f;
+    /* The host's clock: the mixer passes it to every tempo-aware unit. */
+    bk_transport tp = { 100.0, 0.0, 1, 4, 4 };
+    bk_event block_ev[64];
     int e = 0;
-    for (int pos = 0; pos < frames; ) {
-        while (e < ne && ev[e].frame <= pos) {
-            const bk_unit_class *sc = bk_mixer_source_class(mix, ev[e].strip);
-            void *src = bk_mixer_source(mix, u, ev[e].strip);
-            float hz = bk_note_to_hz(ev[e].note);
-            if (ev[e].on) sc->note_on(src, hz, ev[e].vel);
-            else if (sc->note_off) sc->note_off(src, hz);
+    for (int pos = 0; pos < frames; pos += BLOCK) {
+        int n = frames - pos < BLOCK ? frames - pos : BLOCK;
+        int nb = 0;
+        /* automation, once per block, at its first sample */
+        float t = (float)pos / (float)(2 * bar);
+        block_ev[nb++] = (bk_event){ 0, BK_EVENT_PARAM, 0, keys_level,
+                                     t < 1.0f ? -40.0f + 31.0f * t : -9.0f, 0.0f };
+        block_ev[nb++] = (bk_event){ 0, BK_EVENT_PARAM, 0, drums_solo,
+                                     pos >= 6 * bar && pos < 7 * bar ? 1.0f : 0.0f, 0.0f };
+        /* notes at their exact samples, addressed to their strips */
+        while (e < ne && ev[e].frame < pos + n && nb < 64) {
+            block_ev[nb++] = (bk_event){ ev[e].frame - pos,
+                                         (int16_t)(ev[e].on ? BK_EVENT_NOTE_ON : BK_EVENT_NOTE_OFF),
+                                         (int16_t)ev[e].strip, 0, bk_note_to_hz(ev[e].note), ev[e].vel };
             e++;
         }
-        /* automation, once per block */
-        float t = (float)pos / (float)(2 * bar);
-        mix->set_param(u, keys_level, t < 1.0f ? -40.0f + 31.0f * t : -9.0f);
-        mix->set_param(u, drums_solo, pos >= 6 * bar && pos < 7 * bar ? 1.0f : 0.0f);
-
-        int n = frames - pos < BLOCK ? frames - pos : BLOCK;
-        if (e < ne && ev[e].frame - pos < n) n = ev[e].frame - pos;
-        mix->process(u, NULL, (float *[]){ ol, or_ }, n);
+        bk_unit_process_events(mix, u, NULL, (float *[]){ ol, or_ }, n, block_ev, nb, &tp);
+        bk_transport_advance(&tp, n, SR);
         for (int i = 0; i < n; i++) {
             peak = fmaxf(peak, fmaxf(fabsf(ol[i]), fabsf(or_[i])));
             put_sample(f, ol[i]);
             put_sample(f, or_[i]);
         }
-        pos += n;
     }
     fclose(f);
 
@@ -229,8 +240,12 @@ int main(int argc, char **argv) {
     const bk_unit_class *gc = bk_mixer_insert_class(mix, s.glue);
     bk_dynamics_reading gr;
     bk_gr_meter_read((const bk_gr_meter *)gc->meter(bk_mixer_insert_unit(mix, u, s.glue, 0), 0, &kind), NULL, &gr);
+    const bk_unit_class *dc = bk_mixer_insert_class(mix, s.duck);
+    bk_dynamics_reading dg;
+    bk_gr_meter_read((const bk_gr_meter *)dc->meter(bk_mixer_insert_unit(mix, u, s.duck, 0), 0, &kind), NULL, &dg);
     bk_loudness_reading lr;
     bk_loudness_meter_read(&((bk_loudness_meter_unit *)bk_mixer_insert_unit(mix, u, s.lufs, 0))->meter, NULL, &lr);
+    printf("bass duck (kick sidechain): deepest gain reduction %.1f dB\n", dg.max_gain_reduction);
     printf("glue: deepest gain reduction %.1f dB\n", gr.max_gain_reduction);
     printf("loudness: integrated %.1f LUFS, range %.1f LU, max short-term %.1f LUFS, true peak %.1f dBTP\n",
            lr.integrated, lr.range, lr.max_short_term, fmaxf(lr.true_peak[0], lr.true_peak[1]));

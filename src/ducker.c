@@ -126,6 +126,13 @@ static void *g_meter(void *u, int index, bk_meter_kind *kind) {
     return &((bk_ducker *)u)->gr_meter;
 }
 
+/* Follow the host: its tempo always, its beat while it plays. */
+static void g_transport(void *u, const bk_transport *t) {
+    bk_ducker *x = (bk_ducker *)u;
+    if (t->tempo > 0.0) bk_ducker_set_param(x, BK_DUCKER_TEMPO, (float)t->tempo);
+    if (t->playing && bk_transport_off_grid(x->beat, t->beat, x->beat_inc)) bk_ducker_sync(x, t->beat);
+}
+
 const bk_unit_class bk_ducker_class = {
     .id = "ducker",
     .name = "Ducker",
@@ -145,5 +152,6 @@ const bk_unit_class bk_ducker_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .transport = g_transport,
     .meter = g_meter,
 };

@@ -35,6 +35,41 @@ static inline int bk_same_note(double a, double b) {
 /* Clamp `v` into a param's range, rounding for discrete types. */
 float bk_param_sanitize(const bk_param_info *info, float v);
 
+/* The notes a container has sent a unit and not yet released, so
+ * all-notes-off can release them through the unit's own note_off.
+ * Remembers the 32 most recent. */
+#define BK_HELD_NOTES 32
+typedef struct { float note[BK_HELD_NOTES]; int count; } bk_held_notes;
+
+static inline void bk_held_add(bk_held_notes *h, float hz) {
+    if (!(hz > 0.0f)) return;
+    for (int i = 0; i < h->count; i++) if (bk_same_note(h->note[i], hz)) return;
+    if (h->count == BK_HELD_NOTES) {   /* full: forget the oldest */
+        for (int i = 1; i < BK_HELD_NOTES; i++) h->note[i - 1] = h->note[i];
+        h->count--;
+    }
+    h->note[h->count++] = hz;
+}
+
+static inline void bk_held_remove(bk_held_notes *h, float hz) {
+    for (int i = 0; i < h->count; i++)
+        if (bk_same_note(h->note[i], hz)) {
+            for (int k = i + 1; k < h->count; k++) h->note[k - 1] = h->note[k];
+            h->count--;
+            return;
+        }
+}
+
+/* Should a unit whose own beat clock reads `own` (advancing `beat_inc`
+ * per sample) jump to the host's `host` beat? Not when they agree to
+ * within two samples: re-syncing to a hair behind a step boundary the
+ * unit already crossed would fire the step twice. */
+static inline int bk_transport_off_grid(double own, double host, double beat_inc) {
+    double d = own - host;
+    if (d < 0.0) d = -d;
+    return !(d <= 2.0 * beat_inc + 1e-9);
+}
+
 /* One-pole smoothing coefficient for time constant `tau` seconds. */
 static inline double bk_onepole_tau(double tau, double sample_rate) {
     return 1.0 - exp(-1.0 / (tau * sample_rate));

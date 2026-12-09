@@ -46,8 +46,14 @@ typedef enum bk_glue_compressor_param {
     BK_GLUE_COMPRESSOR_RATIO,          /* 1.5 .. 10, default 3.2 */
     BK_GLUE_COMPRESSOR_SPEED,          /* 0 .. 1 (slow .. fast), default 0.3 */
     BK_GLUE_COMPRESSOR_MIX,            /* 0 .. 1 (dry .. wet), default 1 */
+    BK_GLUE_COMPRESSOR_SIDECHAIN,      /* enum bk_glue_compressor_sidechain, default self */
     BK_GLUE_COMPRESSOR_NUM_PARAMS
 } bk_glue_compressor_param;
+
+typedef enum bk_glue_compressor_sidechain {
+    BK_GLUE_COMPRESSOR_SIDECHAIN_SELF = 0,   /* detect from the signal */
+    BK_GLUE_COMPRESSOR_SIDECHAIN_KEY         /* detect from the key inputs */
+} bk_glue_compressor_sidechain;
 
 typedef struct bk_glue_compressor {
     float  params[BK_GLUE_COMPRESSOR_NUM_PARAMS];
@@ -70,8 +76,15 @@ float bk_glue_compressor_get_param(const bk_glue_compressor *g, int param);
 /* Gain reduction applied to the most recent sample, dB (>= 0). */
 float bk_glue_compressor_get_gain_reduction_db(const bk_glue_compressor *g);
 void  bk_glue_compressor_tick(bk_glue_compressor *g, float *l, float *r);
+/* With a stereo key (used when sidechain is key; else ignored). */
+void  bk_glue_compressor_tick_key(bk_glue_compressor *g, float *l, float *r,
+                                  float key_l, float key_r);
 void  bk_glue_compressor_process(bk_glue_compressor *g, const float *in_l, const float *in_r,
                                  float *out_l, float *out_r, int frames);
+/* key_l / key_r may be NULL: the signal is its own key. */
+void  bk_glue_compressor_process_key(bk_glue_compressor *g, const float *in_l, const float *in_r,
+                                     const float *key_l, const float *key_r,
+                                     float *out_l, float *out_r, int frames);
 
 extern const bk_unit_class bk_glue_compressor_class;
 

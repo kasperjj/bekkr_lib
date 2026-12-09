@@ -231,6 +231,13 @@ static void  g_note_on(void *u, float hz, float vel) {
 }
 static void  g_seed(void *u, uint32_t sd) { bk_pitch_sequencer_seed((bk_pitch_sequencer *)u, sd); }
 
+/* Follow the host: its tempo always, its beat while it plays. */
+static void g_transport(void *u, const bk_transport *t) {
+    bk_pitch_sequencer *x = (bk_pitch_sequencer *)u;
+    if (t->tempo > 0.0) bk_pitch_sequencer_set_param(x, BK_PITCH_SEQUENCER_TEMPO, (float)t->tempo);
+    if (t->playing && bk_transport_off_grid(x->beat, t->beat, x->beat_inc)) bk_pitch_sequencer_sync(x, t->beat);
+}
+
 const bk_unit_class bk_pitch_sequencer_class = {
     .id = "pitch_sequencer",
     .name = "Pitch Sequencer",
@@ -252,6 +259,7 @@ const bk_unit_class bk_pitch_sequencer_class = {
     .set_param = g_set,
     .get_param = g_get,
     .process = g_process,
+    .transport = g_transport,
     .note_on = g_note_on,
     .seed = g_seed,
 };

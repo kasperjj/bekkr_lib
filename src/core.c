@@ -267,3 +267,69 @@ float bk_gain_to_db(float gain) {
     if (gain <= 0.0f) return -INFINITY;
     return 20.0f * log10f(gain);
 }
+
+/* ── Events and transport ─────────────────────────────────────────── */
+
+void bk_transport_advance(bk_transport *t, int frames, float sample_rate) {
+    if (!t || !t->playing || frames <= 0 || !(sample_rate > 0.0f) || !(t->tempo > 0.0)) return;
+    t->beat += (double)frames * t->tempo / 60.0 / (double)sample_rate;
+}
+
+void bk_unit_event(const bk_unit_class *cls, void *unit, const bk_event *e) {
+    if (!cls || !unit || !e) return;
+    if (cls->event) { cls->event(unit, e); return; }
+    switch (e->type) {
+    case BK_EVENT_NOTE_ON:
+        if (cls->note_on) cls->note_on(unit, e->value, e->velocity);
+        break;
+    case BK_EVENT_NOTE_OFF:
+        if (cls->note_off) cls->note_off(unit, e->value);
+        break;
+    case BK_EVENT_PARAM:
+        if (e->param >= 0 && e->param < cls->num_params) cls->set_param(unit, e->param, e->value);
+        break;
+    default:
+        break;
+    }
+}
+
+static int clamp_frame(int32_t f, int frames) {
+    if (f < 0) return 0;
+    return f >= frames ? (frames > 0 ? frames - 1 : 0) : (int)f;
+}
+
+void bk_unit_process_events(const bk_unit_class *cls, void *unit,
+                            const float *const *in, float *const *out, int frames,
+                            const bk_event *events, int num_events,
+                            const bk_transport *transport) {
+    if (!cls || !unit) return;
+    if (transport && cls->transport) cls->transport(unit, transport);
+    if (!events) num_events = 0;
+    if (num_events <= 0 || frames <= 0 ||
+        cls->num_inputs > BK_MAX_SPLIT_PORTS || cls->num_outputs > BK_MAX_SPLIT_PORTS) {
+        for (int e = 0; e < num_events; e++) bk_unit_event(cls, unit, &events[e]);
+        if (frames > 0) cls->process(unit, in, out, frames);
+        return;
+    }
+    const float *ip[BK_MAX_SPLIT_PORTS];
+    float *op[BK_MAX_SPLIT_PORTS];
+    int pos = 0, e = 0;
+    while (pos < frames) {
+        while (e < num_events && clamp_frame(events[e].frame, frames) <= pos)
+            bk_unit_event(cls, unit, &events[e++]);
+        int end = e < num_events ? clamp_frame(events[e].frame, frames) : frames;
+        for (int c = 0; c < cls->num_inputs; c++) ip[c] = in ? in[c] + pos : NULL;
+        for (int c = 0; c < cls->num_outputs; c++) op[c] = out[c] + pos;
+        cls->process(unit, in ? (const float *const *)ip : NULL, op, end - pos);
+        pos = end;
+    }
+}
+
+int bk_unit_main_inputs(const bk_unit_class *cls) {
+    if (!cls) return 0;
+    for (int i = 0; i < cls->num_inputs; i++) {
+        const bk_port_info *p = bk_unit_input(cls, i);
+        if (p && p->kind == BK_PORT_KEY) return i;
+    }
+    return cls->num_inputs;
+}

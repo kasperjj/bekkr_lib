@@ -299,17 +299,17 @@ static void test_gain_reduction(void) {
     CHECK(r.gain_reduction == 0.0f && r.max_gain_reduction == 0.0f, "nothing yet");
     bk_compressor_class.set_param(u, BK_COMPRESSOR_THRESHOLD, -30.0f);
     bk_compressor_class.set_param(u, BK_COMPRESSOR_RELEASE, 0.05f);
-    bk_compressor_class.process(u, (const float *const[]){ x }, (float *[]){ y }, 48000);
+    bk_compressor_class.process(u, (const float *const[]){ x, x }, (float *[]){ y }, 48000);
     bk_gr_meter_read(gm, NULL, &r);
     CHECK(r.gain_reduction < -10.0f && r.max_gain_reduction <= r.gain_reduction, "loud input is turned down: %g (max %g)",
           r.gain_reduction, r.max_gain_reduction);
     for (int i = 0; i < 48000; i++) x[i] = 0.0f;
-    bk_compressor_class.process(u, (const float *const[]){ x }, (float *[]){ y }, 48000);
+    bk_compressor_class.process(u, (const float *const[]){ x, x }, (float *[]){ y }, 48000);
     bk_gr_meter_read(gm, NULL, &r);
     float held = r.max_gain_reduction;
     CHECK(r.gain_reduction > -0.5f && held < -10.0f, "released, the max stays: %g %g", r.gain_reduction, held);
     bk_gr_meter_request_reset(gm);
-    bk_compressor_class.process(u, (const float *const[]){ x }, (float *[]){ y }, 480);
+    bk_compressor_class.process(u, (const float *const[]){ x, x }, (float *[]){ y }, 480);
     bk_gr_meter_read(gm, NULL, &r);
     CHECK(r.max_gain_reduction > -0.5f, "reset clears the max: %g", r.max_gain_reduction);
     bk_unit_free(u);
