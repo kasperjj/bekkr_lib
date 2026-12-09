@@ -379,16 +379,16 @@ static void check_events(const bk_unit_class *cls, void *u, float sr) {
     bk_event ev[6];
     int n = 0;
     if (cls->note_on) {
-        ev[n++] = (bk_event){ 7, BK_EVENT_NOTE_ON, 0, 0, 220.0f, 0.9f };
-        ev[n++] = (bk_event){ 900, BK_EVENT_NOTE_ON, 0, 0, 330.0f, 0.5f };
-        ev[n++] = (bk_event){ 1500, BK_EVENT_NOTE_OFF, 0, 0, 220.0f, 0.0f };
+        ev[n++] = (bk_event){ 7, BK_EVENT_NOTE_ON, 0, 0, 220.0f, 0.9f, 0.0f, 0.0f };
+        ev[n++] = (bk_event){ 900, BK_EVENT_NOTE_ON, 0, 0, 330.0f, 0.5f, 0.0f, 0.0f };
+        ev[n++] = (bk_event){ 1500, BK_EVENT_NOTE_OFF, 0, 0, 220.0f, 0.0f, 0.0f, 0.0f };
     }
     if (cls->num_params > 0)
         ev[n++] = (bk_event){ 2000, BK_EVENT_PARAM, 0, cls->num_params - 1,
-                              cls->params[cls->num_params - 1].max, 0.0f };
-    ev[n++] = (bk_event){ 3000, BK_EVENT_ALL_NOTES_OFF, 0, 0, 0.0f, 0.0f };
+                              cls->params[cls->num_params - 1].max, 0.0f, 0.0f, 0.0f };
+    ev[n++] = (bk_event){ 3000, BK_EVENT_ALL_NOTES_OFF, 0, 0, 0.0f, 0.0f, 0.0f, 0.0f };
     static const bk_transport tps[3] = {
-        { 120.0, 0.0, 1, 4, 4 }, { 300.0, 1e6 + 0.37, 1, 7, 8 }, { 20.0, -3.0, 0, 0, 0 } };
+        { 120.0, 0.0, 1, 4, 4, NULL }, { 300.0, 1e6 + 0.37, 1, 7, 8, NULL }, { 20.0, -3.0, 0, 0, 0, NULL } };
     for (int k = 0; k < 3; k++) {
         bk_unit_process_events(cls, u, (const float *const *)b.in, b.out, b.frames, ev, n, &tps[k]);
         float peak = out_peak(cls, &b);

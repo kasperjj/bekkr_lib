@@ -83,7 +83,8 @@ bk_status bk_seq_arpeggio(bk_sequence *s, const int *chord, int n, bk_arp_patter
  * place->step beats from place->start, voiced with `voicing`. With
  * `voice_lead` nonzero, each chord after the first instead moves the
  * previous chord's voices to the nearest tones of the new one
- * (bk_voice_lead_nearest). The progression repeats until place->end. */
+ * (bk_voice_lead_nearest). The progression repeats until place->end.
+ * Writes a harmony marker for each chord. */
 bk_status bk_seq_progression(bk_sequence *s, int key, bk_scale scale, const int *degrees, int n,
                              int size, int octave, bk_voicing voicing, int voice_lead,
                              const bk_seq_place *place);

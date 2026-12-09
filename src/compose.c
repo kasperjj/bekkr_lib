@@ -121,6 +121,13 @@ bk_status bk_seq_progression(bk_sequence *s, int key, bk_scale scale, const int 
             prev[i] = voiced[i];
         }
         nprev = nv;
+        bk_harmony h;
+        h.key = key;
+        h.scale = (int)scale;
+        h.chord_size = nn < BK_HARMONY_MAX_CHORD ? nn : BK_HARMONY_MAX_CHORD;
+        for (int i = 0; i < h.chord_size; i++) h.chord[i] = notes[i];
+        bk_status st = bk_sequence_add_harmony(s, t, &h);
+        if (st != BK_OK) return st;
     }
     return BK_OK;
 }

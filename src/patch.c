@@ -707,7 +707,7 @@ static void p_note_off(void *u, float hz) {
 static void all_notes_off(patch_inst *p) {
     while (p->held.count > 0) p_note_off(p, p->held.note[p->held.count - 1]);
     const patch_def *d = p->d;
-    bk_event e = { 0, BK_EVENT_ALL_NOTES_OFF, 0, 0, 0.0f, 0.0f };
+    bk_event e = { 0, BK_EVENT_ALL_NOTES_OFF, 0, 0, 0.0f, 0.0f, 0.0f, 0.0f };
     for (int k = 0; k < d->num_nodes; k++) {
         p->npend[k] = 0;
         if (d->nodes[k].notes && d->nodes[k].cls->event) d->nodes[k].cls->event(p->states[k], &e);

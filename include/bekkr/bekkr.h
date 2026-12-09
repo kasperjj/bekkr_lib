@@ -93,6 +93,8 @@
 #include "bekkr/saturate.h"
 #include "bekkr/saw_stack.h"
 #include "bekkr/sequence.h"
+#include "bekkr/sfx.h"
+#include "bekkr/sfx_recipes.h"
 #include "bekkr/slew.h"
 #include "bekkr/snare.h"
 #include "bekkr/spectral_drift.h"

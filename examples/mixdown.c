@@ -193,7 +193,7 @@ int main(int argc, char **argv) {
     float ol[BLOCK], or_[BLOCK], peak = 0.0f;
     /* The host's clock: the player reads it for the song position, the
      * mixer passes it to every tempo-aware unit. */
-    bk_transport tp = { 100.0, 0.0, 1, 4, 4 };
+    bk_transport tp = { 100.0, 0.0, 1, 4, 4, NULL };
     bk_event ev[256];
     for (int pos = 0; pos < frames; pos += BLOCK) {
         int n = frames - pos < BLOCK ? frames - pos : BLOCK;

@@ -68,7 +68,7 @@ static void test_playback(void) {
     for (int pass = 0; pass < 2; pass++) {
         bk_sequence_player *p = bk_sequence_player_new(SR);
         CHECK(bk_sequence_player_queue(p, bk_sequence_clone(s), BK_SEQ_SWITCH_NOW) == NULL, "queue");
-        bk_transport t = { 120.0, 0.0, 1, 4, 4 };
+        bk_transport t = { 120.0, 0.0, 1, 4, 4, NULL };
         if (pass == 0) na = run(p, &t, 10 * BEAT, 512, a, 256);
         else nb = run(p, &t, 10 * BEAT, 61, b, 256);
         bk_sequence_player_free(p);
@@ -90,7 +90,7 @@ static void test_playback(void) {
     bk_sequence_player_set_loop(p, 0);
     bk_sequence_player_set_origin(p, 1.0);
     bk_sequence_player_queue(p, bk_sequence_clone(s), BK_SEQ_SWITCH_NOW);
-    bk_transport t = { 120.0, 0.0, 1, 4, 4 };
+    bk_transport t = { 120.0, 0.0, 1, 4, 4, NULL };
     na = run(p, &t, 12 * BEAT, 256, a, 256);
     CHECK(na == 4 && a[0].frame == BEAT, "once, from the origin: %d events, first at %ld", na,
           na ? a[0].frame : -1L);
@@ -99,19 +99,19 @@ static void test_playback(void) {
     /* stop mid-note: the note is released at once; tempo changes keep beats */
     p = bk_sequence_player_new(SR);
     bk_sequence_player_queue(p, bk_sequence_clone(s), BK_SEQ_SWITCH_NOW);
-    t = (bk_transport){ 120.0, 0.0, 1, 4, 4 };
+    t = (bk_transport){ 120.0, 0.0, 1, 4, 4, NULL };
     bk_event ev[64];
     CHECK(bk_sequence_player_render(p, &t, 1000, ev, 64) == 1, "on");
     t.playing = 0;
     int k = bk_sequence_player_render(p, &t, 1000, ev, 64);
     CHECK(k == 1 && ev[0].type == BK_EVENT_NOTE_OFF && ev[0].frame == 0, "stop releases");
     CHECK(bk_sequence_player_render(p, &t, 1000, ev, 64) == 0, "stopped: quiet");
-    t = (bk_transport){ 60.0, 1.5, 1, 4, 4 };     /* restart at the second note, half tempo */
+    t = (bk_transport){ 60.0, 1.5, 1, 4, 4, NULL };     /* restart at the second note, half tempo */
     k = bk_sequence_player_render(p, &t, 48000, ev, 64);
     CHECK(k == 2 && ev[0].type == BK_EVENT_NOTE_ON && ev[0].frame == 0 && ev[1].type == BK_EVENT_NOTE_OFF &&
           ev[1].frame == 24000, "half a beat at 60 BPM is 24000 frames: %d %d", k, k > 1 ? ev[1].frame : -1);
     /* jump: releases, then plays from the new place without chasing */
-    t = (bk_transport){ 120.0, 0.25, 1, 4, 4 };
+    t = (bk_transport){ 120.0, 0.25, 1, 4, 4, NULL };
     k = bk_sequence_player_render(p, &t, 100, ev, 64);
     CHECK(k == 0, "jump into the middle of a note: not chased");
     bk_sequence_player_free(p);
@@ -127,7 +127,7 @@ static void test_edges(void) {
     bk_sequence_player *p = bk_sequence_player_new(SR);
     bk_sequence_player_set_loop(p, 0);
     bk_sequence_player_queue(p, s, BK_SEQ_SWITCH_NOW);
-    bk_transport t = { 120.0, 0.0, 1, 4, 4 };
+    bk_transport t = { 120.0, 0.0, 1, 4, 4, NULL };
     static abs_ev a[64];
     int n = run(p, &t, 3 * BEAT, 128, a, 64);
     CHECK(n == 6, "events: %d", n);
@@ -144,7 +144,7 @@ static void test_edges(void) {
     for (int i = 0; i < 20; i++) bk_sequence_add_note(s, 0.002, 0.1, 70.0f + (float)i, 1.0f, 0);
     p = bk_sequence_player_new(SR);
     bk_sequence_player_queue(p, s, BK_SEQ_SWITCH_NOW);
-    t = (bk_transport){ 120.0, 0.0, 1, 4, 4 };
+    t = (bk_transport){ 120.0, 0.0, 1, 4, 4, NULL };
     bk_event ev[64];
     int k = bk_sequence_player_render(p, &t, 512, ev, 30);
     int offs = 0;
@@ -166,7 +166,7 @@ static void test_automation(void) {
     bk_sequence_player *p = bk_sequence_player_new(SR);
     bk_sequence_player_set_resolution(p, 1000);
     bk_sequence_player_queue(p, s, BK_SEQ_SWITCH_NOW);
-    bk_transport t = { 120.0, 0.0, 1, 4, 4 };
+    bk_transport t = { 120.0, 0.0, 1, 4, 4, NULL };
     static abs_ev a[512];
     int n = run(p, &t, 4 * BEAT, 300, a, 512);
     int steps = 0, ramps = 0, mono = 1, exact = 0;
@@ -195,7 +195,7 @@ static void test_switching(void) {
     bk_sequence_add_note(c, 0.0, 0.25, 80.0f, 1.0f, 0);
     bk_sequence_player *p = bk_sequence_player_new(SR);
     bk_sequence_player_queue(p, a, BK_SEQ_SWITCH_NOW);
-    bk_transport t = { 120.0, 0.0, 1, 4, 4 };
+    bk_transport t = { 120.0, 0.0, 1, 4, 4, NULL };
     static abs_ev e[64];
     int n = run(p, &t, BEAT, 500, e, 64);
     CHECK(bk_sequence_player_queue(p, c, BK_SEQ_SWITCH_AT_LOOP) == NULL, "queued c");

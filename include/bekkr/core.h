@@ -169,7 +169,10 @@ typedef enum bk_event_type {
     BK_EVENT_NOTE_ON = 0,    /* value: Hz, velocity: 0 .. 1 */
     BK_EVENT_NOTE_OFF,       /* value: Hz */
     BK_EVENT_PARAM,          /* param: index, value: new value */
-    BK_EVENT_ALL_NOTES_OFF   /* release every held note */
+    BK_EVENT_ALL_NOTES_OFF,  /* release every held note */
+    BK_EVENT_TRIGGER         /* fire a sound effect (bk_sfx): param: which one,
+                                value: pitch offset in semitones, velocity: 0 .. 1,
+                                x, y: where, relative to the listener */
 } bk_event_type;
 
 typedef struct bk_event {
@@ -179,8 +182,19 @@ typedef struct bk_event {
                           a mixer reads it as the strip of a source channel */
     int32_t param;     /* BK_EVENT_PARAM: param index */
     float   value;     /* note frequency in Hz, or the param value */
-    float   velocity;  /* BK_EVENT_NOTE_ON */
+    float   velocity;  /* BK_EVENT_NOTE_ON, BK_EVENT_TRIGGER */
+    float   x, y;      /* BK_EVENT_TRIGGER: position (0, 0 = at the listener) */
 } bk_event;
+
+/* What the music is doing harmonically, when the host knows. */
+#define BK_HARMONY_MAX_CHORD 8
+typedef struct bk_harmony {
+    int key;          /* tonic pitch class, 0 = C .. 11 = B */
+    int scale;        /* bk_scale (bekkr/harmony.h) */
+    int chord[BK_HARMONY_MAX_CHORD];   /* the chord now, as notes (their pitch
+                                          classes are what count) */
+    int chord_size;   /* 0: no chord, only the key */
+} bk_harmony;
 
 /* The host's musical clock, as it stands at the first sample of a block. */
 typedef struct bk_transport {
@@ -189,6 +203,8 @@ typedef struct bk_transport {
     int    playing;        /* nonzero while the song runs */
     int    beats_per_bar;  /* time signature, e.g. 3 for 3/4 (0 means 4) */
     int    beat_unit;      /* e.g. 4 for 3/4 (0 means 4) */
+    const bk_harmony *harmony;   /* the harmony now, or NULL when unknown; valid
+                                    only during the call it is passed to */
 } bk_transport;
 
 /* Moves `t` on by `frames` samples at its tempo, while playing. */
