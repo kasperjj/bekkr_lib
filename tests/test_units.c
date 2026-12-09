@@ -264,6 +264,7 @@ void test_meters(void);
 void test_events(void);
 void test_sidechain(void);
 void test_sequence(void);
+void test_engine(void);
 
 int main(void) {
     test_helpers();
@@ -294,6 +295,7 @@ int main(void) {
     test_events();
     test_sidechain();
     test_sequence();
+    test_engine();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

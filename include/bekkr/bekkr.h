@@ -29,6 +29,7 @@
 #include "bekkr/dj_filter.h"
 #include "bekkr/ducker.h"
 #include "bekkr/dynamic_eq.h"
+#include "bekkr/engine.h"
 #include "bekkr/env_ad.h"
 #include "bekkr/env_adsr.h"
 #include "bekkr/env_ahd.h"

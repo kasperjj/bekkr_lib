@@ -12,8 +12,10 @@
  * An automation lane sweeps the bell's echo send. The arrangement
  * builds up and thins out again over the passes.
  *
- * The composing runs between blocks here; in a real host it would run
- * on another thread, handing sequences over with the same calls.
+ * It runs on a bk_engine: the loop below plays both sides, the game
+ * (reading the music's position, sending sequences) and the audio
+ * callback (bk_engine_process). In a real game they are two threads
+ * making the same calls.
  *
  * Usage: generative [out.wav] [seed]
  */
@@ -209,42 +211,39 @@ int main(int argc, char **argv) {
     const bk_unit_class *bass = bk_poly_build(&bk_sub_osc_class, 2, "bass", "Bass");
     strips s;
     const bk_unit_class *mix = pad && bell && bass ? build_mix(pad, bass, bell, &s) : NULL;
-    void *u = mix ? bk_unit_new(mix, SR) : NULL;
-    bk_sequence_player *player = u ? bk_sequence_player_new(SR) : NULL;
-    FILE *f = player ? fopen(path, "wb") : NULL;
+    bk_engine *e = mix ? bk_engine_new(mix, SR) : NULL;
+    FILE *f = e ? fopen(path, "wb") : NULL;
     if (!f) {
-        if (player) perror(path);
-        bk_sequence_player_free(player);
-        bk_unit_free(u);
+        if (e) perror(path);
+        bk_engine_free(e);
         bk_mixer_class_free(mix);
         bk_poly_class_free(bass);
         bk_chord_instrument_free(pad);
         bk_chord_instrument_free(bell);
         return 1;
     }
-    if (mix->seed) mix->seed(u, seed);
+    /* setup: seed the mix, one player for the music */
+    if (mix->seed) mix->seed(bk_engine_unit(e), seed);
+    int music = bk_engine_add_player(e);
+    bk_engine_tempo(e, TEMPO, BK_NOW);
+    bk_engine_queue(e, music, compose(0, seed, &s), BK_NOW);
+    bk_engine_play(e, 1);
 
-    bk_sequence_player_queue(player, compose(0, seed, &s), BK_SEQ_SWITCH_NOW);
     int composed = 1;
-    bk_transport tp = { TEMPO, 0.0, 1, 4, 4 };
-    bk_event ev[512];
     float ol[BLOCK], or_[BLOCK], peak = 0.0f;
     write_header(f, frames);
     for (int pos = 0; pos < frames; pos += BLOCK) {
         int n = frames - pos < BLOCK ? frames - pos : BLOCK;
-        /* halfway through each pass, write the next one */
-        if (composed < PASSES && tp.beat >= LOOP * (composed - 0.5)) {
-            bk_sequence_free(bk_sequence_player_queue(player, compose(composed, seed, &s),
-                                                      BK_SEQ_SWITCH_AT_LOOP));
-            composed++;
-        }
-        bk_sequence *old;
-        while ((old = bk_sequence_player_retired(player))) bk_sequence_free(old);
-        if (tp.beat >= beats) tp.playing = 0;   /* the end: the player lets go */
+        /* the "game" side: where is the music? halfway through each
+         * pass, write the next one, to take over where this one ends */
+        bk_music_time t;
+        bk_engine_time(e, &t);
+        if (composed < PASSES && t.beat >= LOOP * (composed - 0.5))
+            bk_engine_queue(e, music, compose(composed++, seed, &s), BK_AT_LOOP);
+        if (t.playing && t.beat >= beats) bk_engine_play(e, 0);   /* the end */
+        bk_engine_collect(e);
 
-        int ne = bk_sequence_player_render(player, &tp, n, ev, 512);
-        bk_unit_process_events(mix, u, NULL, (float *[]){ ol, or_ }, n, ev, ne, &tp);
-        bk_transport_advance(&tp, n, SR);
+        bk_engine_process(e, NULL, (float *[]){ ol, or_ }, n);   /* the audio side */
         for (int i = 0; i < n; i++) {
             peak = fmaxf(peak, fmaxf(fabsf(ol[i]), fabsf(or_[i])));
             put_sample(f, ol[i]);
@@ -252,10 +251,9 @@ int main(int argc, char **argv) {
         }
     }
     fclose(f);
-    printf("wrote %s: %d passes of %g beats at %g BPM, seed %u (peak %.2f, %d events dropped)\n", path,
-           PASSES, LOOP, TEMPO, (unsigned)seed, peak, bk_sequence_player_dropped(player));
-    bk_sequence_player_free(player);
-    bk_unit_free(u);
+    printf("wrote %s: %d passes of %g beats at %g BPM, seed %u (peak %.2f, %d dropped)\n", path,
+           PASSES, LOOP, TEMPO, (unsigned)seed, peak, bk_engine_dropped(e));
+    bk_engine_free(e);
     bk_mixer_class_free(mix);
     bk_poly_class_free(bass);
     bk_chord_instrument_free(pad);
