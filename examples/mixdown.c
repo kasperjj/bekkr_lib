@@ -14,8 +14,9 @@
  *   verb bus: plate, 100 % wet  ◀── snare, keys, echo
  *   echo bus: delay, 100 % wet  ◀── hat, keys
  *
- * The mix moves like a mix would, by setting the mixer's params while it
- * plays: the keys fade in over the first two bars, the drums enter at
+ * The song is a bk_sequence (notes for each strip, automation for the
+ * mixer), played by a bk_sequence_player against a transport. The mix
+ * moves like a mix would, through automation lanes: the keys fade in over the first two bars, the drums enter at
  * bar 3, bar 7 solos the drum bus (the keys' reverb tail keeps ringing,
  * since returns are never silenced by solo), bar 8 brings everything back.
  *
@@ -131,20 +132,10 @@ static const bk_unit_class *build_mix(const bk_unit_class *pad, const bk_unit_cl
 
 /* ── The song ─────────────────────────────────────────────────────── */
 
-typedef struct { int frame, strip, on; float note, vel; } event;
-
-static int by_frame(const void *a, const void *b) {
-    const event *x = (const event *)a, *y = (const event *)b;
-    if (x->frame != y->frame) return x->frame < y->frame ? -1 : 1;
-    return x->on - y->on;   /* note-offs first */
-}
-
 int main(int argc, char **argv) {
     const char *path = argc > 1 ? argv[1] : "mixdown.wav";
-    const float sixteenth = 60.0f / 100.0f / 4.0f * SR;   /* 100 BPM */
-    const int bar = (int)(16 * sixteenth);
-    const int bars = 8;
-    const int frames = bars * bar + 5 * SR;
+    const int bars = 8;   /* at 100 BPM */
+    const int frames = (int)(bars * 4 * 60.0f / 100.0f * SR) + 5 * (int)SR;
 
     const bk_unit_class *pad = bk_pad_build();
     const bk_unit_class *bass = bk_poly_build(&bk_sub_osc_class, 2, "bass", "Bass");
@@ -161,59 +152,53 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    static const int chords[4][4] = {
-        { 57, 60, 64, 67 }, { 53, 57, 60, 64 }, { 55, 59, 62, 65 }, { 52, 55, 59, 62 },
-    };
+    /* The song as a sequence: notes for each strip, and automation for
+     * the mixer (target 0) on the same beat timeline. */
+    const double song = 4.0 * bars;
+    bk_sequence *seq = bk_sequence_new(song);
+    /* keys: Am7 Fmaj7 G7 Em7, a chord a bar (C major degrees vi IV V iii) */
+    static const int degrees[4] = { 5, 3, 4, 2 };
+    bk_seq_place keys = { 0.0, song, 4.0, 3.75 / 4.0, 0.8f, s.keys };
+    bk_seq_progression(seq, 0, BK_SCALE_MAJOR, degrees, 4, 4, 3, BK_VOICING_CLOSE, 0, &keys);
+    /* bass: the root on every beat, an octave up on the third */
     static const int roots[4] = { 33, 29, 31, 28 };
-    static event ev[2048];
-    int ne = 0;
-    for (int b = 0; b < bars; b++) {
-        int c = b % 4, t0 = b * bar;
-        for (int k = 0; k < 4; k++) {
-            ev[ne++] = (event){ t0, s.keys, 1, (float)chords[c][k], 0.8f };
-            ev[ne++] = (event){ t0 + bar - (int)sixteenth, s.keys, 0, (float)chords[c][k], 0 };
-        }
-        for (int q = 0; q < 4; q++) {   /* bass on the beats, octave jump on 3 */
-            float n = (float)(roots[c] + (q == 2 ? 12 : 0));
-            int t = t0 + (int)(q * 4 * sixteenth);
-            ev[ne++] = (event){ t, s.bass, 1, n, 0.9f };
-            ev[ne++] = (event){ t + (int)(3.5f * sixteenth), s.bass, 0, n, 0 };
-        }
-        if (b < 2) continue;
-        for (int i = 0; i < 16; i++) {
-            int t = t0 + (int)(i * sixteenth);
-            if (i % 8 == 0 || i == 10) ev[ne++] = (event){ t, s.kick, 1, 60.0f, 1.0f };
-            if (i % 8 == 4) ev[ne++] = (event){ t, s.snare, 1, 60.0f, 0.9f };
-            if (i % 2 == 0) ev[ne++] = (event){ t, s.hat, 1, 60.0f, i % 4 == 0 ? 0.9f : 0.6f };
-        }
-    }
-    qsort(ev, (size_t)ne, sizeof(event), by_frame);
+    for (int b = 0; b < bars; b++)
+        for (int q = 0; q < 4; q++)
+            bk_sequence_add_note(seq, 4.0 * b + q, 0.875, (float)(roots[b % 4] + (q == 2 ? 12 : 0)),
+                                 0.9f, s.bass);
+    /* drums from bar 3, sixteenth-note rhythms */
+    static const int kick[16]  = { 1,0,0,0, 0,0,0,0, 1,0,1,0, 0,0,0,0 };
+    static const int snare[16] = { 0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0 };
+    static const int hat_on[4] = { 1,0,0,0 }, hat_off[4] = { 0,0,1,0 };
+    bk_seq_place drum = { 8.0, song, 0.25, 0.5, 1.0f, s.kick };
+    bk_seq_rhythm(seq, kick, 16, &drum, 60.0f);
+    drum.target = s.snare; drum.velocity = 0.9f;
+    bk_seq_rhythm(seq, snare, 16, &drum, 60.0f);
+    drum.target = s.hat;
+    bk_seq_rhythm(seq, hat_on, 4, &drum, 60.0f);
+    drum.velocity = 0.6f;
+    bk_seq_rhythm(seq, hat_off, 4, &drum, 60.0f);
+    /* automation: fade the keys in over two bars; solo the drum bus in bar 7 */
+    int fade = bk_sequence_lane(seq, 0, bk_mixer_param_index(mix, s.keys, BK_MIXER_LEVEL));
+    bk_seq_ramp(seq, fade, 0.0, 8.0, -40.0f, -9.0f, BK_SEQ_LINEAR);
+    int solo = bk_sequence_lane(seq, 0, bk_mixer_param_index(mix, s.drums, BK_MIXER_SOLO));
+    bk_sequence_add_point(seq, solo, 0.0, 0.0f, BK_SEQ_STEP);
+    bk_sequence_add_point(seq, solo, 24.0, 1.0f, BK_SEQ_STEP);
+    bk_sequence_add_point(seq, solo, 28.0, 0.0f, BK_SEQ_STEP);
 
-    const int keys_level = bk_mixer_param_index(mix, s.keys, BK_MIXER_LEVEL);
-    const int drums_solo = bk_mixer_param_index(mix, s.drums, BK_MIXER_SOLO);
+    bk_sequence_player *player = bk_sequence_player_new(SR);
+    bk_sequence_player_set_loop(player, 0);
+    bk_sequence_player_queue(player, seq, BK_SEQ_SWITCH_NOW);
     write_header(f, frames);
     float ol[BLOCK], or_[BLOCK], peak = 0.0f;
-    /* The host's clock: the mixer passes it to every tempo-aware unit. */
+    /* The host's clock: the player reads it for the song position, the
+     * mixer passes it to every tempo-aware unit. */
     bk_transport tp = { 100.0, 0.0, 1, 4, 4 };
-    bk_event block_ev[64];
-    int e = 0;
+    bk_event ev[256];
     for (int pos = 0; pos < frames; pos += BLOCK) {
         int n = frames - pos < BLOCK ? frames - pos : BLOCK;
-        int nb = 0;
-        /* automation, once per block, at its first sample */
-        float t = (float)pos / (float)(2 * bar);
-        block_ev[nb++] = (bk_event){ 0, BK_EVENT_PARAM, 0, keys_level,
-                                     t < 1.0f ? -40.0f + 31.0f * t : -9.0f, 0.0f };
-        block_ev[nb++] = (bk_event){ 0, BK_EVENT_PARAM, 0, drums_solo,
-                                     pos >= 6 * bar && pos < 7 * bar ? 1.0f : 0.0f, 0.0f };
-        /* notes at their exact samples, addressed to their strips */
-        while (e < ne && ev[e].frame < pos + n && nb < 64) {
-            block_ev[nb++] = (bk_event){ ev[e].frame - pos,
-                                         (int16_t)(ev[e].on ? BK_EVENT_NOTE_ON : BK_EVENT_NOTE_OFF),
-                                         (int16_t)ev[e].strip, 0, bk_note_to_hz(ev[e].note), ev[e].vel };
-            e++;
-        }
-        bk_unit_process_events(mix, u, NULL, (float *[]){ ol, or_ }, n, block_ev, nb, &tp);
+        int ne = bk_sequence_player_render(player, &tp, n, ev, 256);
+        bk_unit_process_events(mix, u, NULL, (float *[]){ ol, or_ }, n, ev, ne, &tp);
         bk_transport_advance(&tp, n, SR);
         for (int i = 0; i < n; i++) {
             peak = fmaxf(peak, fmaxf(fabsf(ol[i]), fabsf(or_[i])));
@@ -221,6 +206,7 @@ int main(int argc, char **argv) {
             put_sample(f, or_[i]);
         }
     }
+    bk_sequence_player_free(player);   /* frees the sequence too */
     fclose(f);
 
     /* the meters, as a host's UI thread would read them */

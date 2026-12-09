@@ -63,7 +63,8 @@ extern "C" {
 typedef enum bk_status {
     BK_OK = 0,
     BK_ERR_ARGUMENT = -1,     /* null pointer, bad sample rate, ... */
-    BK_ERR_MEMORY_SIZE = -2   /* provided memory smaller than required */
+    BK_ERR_MEMORY_SIZE = -2,  /* provided memory smaller than required */
+    BK_ERR_OUT_OF_MEMORY = -3 /* an allocation failed */
 } bk_status;
 
 /* ── Parameter description ────────────────────────────────────────── */
