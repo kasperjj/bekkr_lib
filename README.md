@@ -251,7 +251,40 @@ bk_seq_euclid(seq, 16, 9, 2, &hat, 60.0f);
 bk_sequence_player_queue(player, seq, BK_SEQ_SWITCH_AT_LOOP);
 ```
 
+For music with a shape that comes back, `markov.h` and `motif.h` add
+the larger structures:
+
+- **Markov chains** (`bk_markov`): weighted choices from state to state,
+  set by hand, learned from examples, or from the usual root
+  progressions of tonal harmony (`bk_markov_harmony`). A walk can be told
+  where to end, so a phrase lands on V (a half cadence) and the piece
+  on I, by the weights all the way.
+- **Motifs** (`bk_motif`): a few notes in scale degrees, generated
+  (mostly stepwise, recovering from leaps) or written, then developed:
+  transposed, inverted, reversed, stretched, cut to a fragment, mutated
+  a little, given a new ending. Written into a sequence in any key, a
+  motif can fit itself to the chords there: notes on the beat move to a
+  chord tone in the direction the line was going.
+- **Forms** (`bk_seq_form`): `"AABA"`, `"AA'BA"` and so on arrange
+  motifs into sections; a primed letter is a variation that returns the
+  same each time, a letter without a motif is a contrast derived from
+  A, and the last section closes on the tonic.
+
+```c
+bk_markov chain;
+bk_markov_harmony(&chain);
+int bars[4];
+bk_markov_walk(&chain, 0, 4, 4, bars, seed);             /* I ... V */
+bk_seq_progression(seq, key, BK_SCALE_MAJOR, bars, 4, 3, 3, BK_VOICING_CLOSE, 1, &chords);
+bk_motif a;
+bk_motif_generate(&a, 16.0, 0.5, 20, -1, 6, 0.3f, seed);
+bk_form_place form = { { key, BK_SCALE_MAJOR, 5, 0.0, lead, 0.85f, 0.9f, 1 }, 16.0, 0.35f, 1 };
+bk_seq_form(seq, "AA'BA", &a, 1, &form, seed);           /* fitted to the chords */
+```
+
 `examples/generative.c` recomposes a loop on every pass;
+`examples/song.c` composes a short AA'BA tune (chords that know where
+they are going, a melody developed from a one-bar idea);
 `examples/mixdown.c` plays a written song with mix automation.
 
 ### The engine: games and other hosts
@@ -444,6 +477,7 @@ in `docs/units.md` and its header.
 - EBU Tech 3341, "Loudness Metering: 'EBU Mode' metering to supplement EBU R 128 loudness normalization", and EBU Tech 3342, "Loudness Range", 2016. (`loudness_meter`)
 - G. Toussaint, "The Euclidean Algorithm Generates Traditional Musical Rhythms", Proc. BRIDGES, 2005. (`bk_euclid`)
 - D. Vyukov, "Bounded MPMC queue", 1024cores.net, 2010. (`bk_engine` command queue)
+- W. Piston, *Harmony*, 1941: the table of usual root progressions. (`bk_markov_harmony`)
 - E. N. Lorenz, "Deterministic nonperiodic flow", *J. Atmos. Sci.* 20(2), 1963. (`lorenz`)
 - S. H. Linkwitz, "Active Crossover Networks for Noncoincident Drivers", *J. Audio Eng. Soc.* 24(1), 1976. (multiband units)
 - R. Orban, "A rational technique for synthesizing pseudo-stereo from monophonic sources", *J. Audio Eng. Soc.* 18, 1970. (`stereo_spread`)
