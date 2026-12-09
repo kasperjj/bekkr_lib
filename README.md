@@ -1,2 +1,307 @@
 # bekkr_lib
-An open source library containing the audio engine from the Bekkr generative music production environment.
+
+DSP building blocks from the Bekkr generative music environment as a small, dependency-free C99 library: oscillators, filters,
+delays and reverbs you can drop into any project.
+
+- **Plain C99, no dependencies** beyond libm. Compiles as C or C++.
+- **No allocation, no globals, no threads.** Every unit is a plain struct you
+  place where you like; units that need delay lines take memory from you.
+- **Real units.** Cutoff in Hz, time in seconds, drive in dB. Amounts with no
+  natural unit (mix, feedback, decay) run 0 … 1.
+- **Self-describing.** Every unit reports its name, description, channel
+  counts and every parameter's range, default, unit and meaning, so hosts can
+  build UIs, bindings or patchers generically.
+- **Sample-rate independent.** Voicings tuned at 44.1 kHz are rescaled so units
+  sound the same at 48, 96 or 192 kHz.
+
+## Quick start
+
+```c
+#include <bekkr/bekkr.h>
+
+bk_osc    osc;
+bk_ladder filter;
+
+bk_osc_init(&osc, 48000.0f);
+bk_osc_set_param(&osc, BK_OSC_WAVEFORM, BK_OSC_SAW);
+bk_osc_set_param(&osc, BK_OSC_FREQUENCY, bk_note_to_hz(45));
+
+bk_ladder_init(&filter, 48000.0f);
+bk_ladder_set_param(&filter, BK_LADDER_CUTOFF, 900.0f);
+bk_ladder_set_param(&filter, BK_LADDER_RESONANCE, 0.6f);
+
+for (int i = 0; i < frames; i++)
+    out[i] = 0.5f * bk_ladder_tick(&filter, bk_osc_tick(&osc));
+```
+
+Units with buffers tell you how much memory they need:
+
+```c
+size_t size = bk_plate_memory_size(48000.0f);   /* ~145 KB */
+bk_plate plate;
+bk_plate_init(&plate, 48000.0f, malloc(size), size);
+bk_plate_process(&plate, in_l, in_r, out_l, out_r, frames);
+```
+
+See [`examples/render_demo.c`](examples/render_demo.c) for a complete program
+that renders a sequence through osc → ladder → delay → plate into a WAV file.
+
+## Conventions
+
+Every unit `bk_<name>` has the same shape:
+
+| Function | Purpose |
+|---|---|
+| `bk_<name>_memory_size(sr)` | Bytes of external memory needed (only units with buffers). |
+| `bk_<name>_init(u, sr[, mem, size])` | Set defaults, clear state. Never allocates. |
+| `bk_<name>_reset(u)` | Clear tails, phases and buffers; keep params. |
+| `bk_<name>_set_param(u, BK_<NAME>_<PARAM>, value)` | Set a param in its real unit. Clamped to range; cheap enough for audio-rate modulation. |
+| `bk_<name>_get_param(u, param)` | Current value. |
+| `bk_<name>_tick(...)` | One sample. |
+| `bk_<name>_process(...)` | A block. In-place is fine. |
+| `bk_<name>_class` | Self-description and generic function table. |
+
+Units are not thread-safe. If parameters come from a UI thread, queue the
+changes and apply them in the audio callback. Units do not flush denormals:
+on x86, enable flush-to-zero in your audio thread.
+
+### Generic use
+
+Every unit also exposes a `bk_unit_class`, so a host can drive any unit
+without knowing its type:
+
+```c
+for (int k = 0; k < bk_unit_count(); k++) {
+    const bk_unit_class *c = bk_unit_at(k);
+    printf("%s: %s\n", c->id, c->description);
+    for (int i = 0; i < c->num_params; i++)
+        printf("  %s %g..%g %s (default %g)\n", c->params[i].id,
+               c->params[i].min, c->params[i].max, c->params[i].unit,
+               c->params[i].def);
+}
+
+const bk_unit_class *c = bk_unit_find("plate");
+void *u = bk_unit_new(c, 48000.0f);                      /* malloc helper */
+c->set_param(u, bk_param_find(c, "decay"), 0.9f);
+c->process(u, inputs, outputs, frames);
+bk_unit_free(u);
+```
+
+### Modulation and patches
+
+Control units (envelopes, LFOs, sequencers, random and chaotic sources)
+run at the audio rate like everything else and declare their outputs'
+ranges. `bk_param_modulate()` applies a control value to any param along
+the param's own curve, so a depth of 0.5 on a log cutoff sweeps five
+octaves.
+
+`bk_patch` wires units into a new unit: audio connections between ports,
+modulation connections from any output to any param, chosen params
+exposed. The result is an ordinary `bk_unit_class`, so patches nest and
+work anywhere a unit does:
+
+```c
+bk_patch_builder *b = bk_patch_builder_new("acid", "Acid Voice");
+int osc  = bk_patch_add(b, &bk_saw_stack_class, "osc");
+int fenv = bk_patch_add(b, &bk_env_adsr_class,  "filter_env");
+int aenv = bk_patch_add(b, &bk_env_adsr_class,  "amp_env");
+int filt = bk_patch_add(b, &bk_ladder_class,    "filter");
+int vca  = bk_patch_add(b, &bk_vca_class,       "vca");
+int out  = bk_patch_add_output(b, "out", "Out");
+bk_patch_set(b, filt, BK_LADDER_CUTOFF, 200.0f);
+bk_patch_set(b, vca, BK_VCA_GAIN, 0.0f);
+bk_patch_connect(b, osc, 0, filt, 0);
+bk_patch_connect(b, filt, 0, vca, 0);
+bk_patch_connect(b, vca, 0, BK_PATCH_IO, out);
+bk_patch_modulate(b, fenv, 0, filt, BK_LADDER_CUTOFF, 0.5f);
+bk_patch_modulate(b, aenv, 0, vca, BK_VCA_GAIN, 1.0f);
+bk_patch_expose(b, "cutoff", "Cutoff", filt, BK_LADDER_CUTOFF);
+const bk_unit_class *acid = bk_patch_build(b);
+
+void *voice = bk_unit_new(acid, 48000.0f);
+acid->note_on(voice, bk_note_to_hz(45), 1.0f);
+```
+
+Patches run sample by sample in dependency order, so modulation is exact
+at the audio rate; a loop is delayed by one sample. Every unit skips work
+when a param is set to the value it already has, which keeps per-sample
+modulation cheap: the voice above costs about 5% more than its units run
+alone.
+
+### Polyphony and harmony
+
+`bk_poly_build(voice, max_voices, ...)` turns any unit that takes notes,
+including a patch, into a polyphonic unit: voice allocation and stealing,
+mono and legato modes with note priority, and unison with detune and
+stereo spread. Put time-based effects after the poly, not inside the
+voice. `bk_poly_set_chord()` moves a held chord to a new one with the
+least motion, gliding voices that support it.
+
+Voices stay mono; the poly places them in the stereo field. Each new
+note gets a position from `poly_pan_mode` (centre, alternate, spread
+across voices, random, or by pitch) scaled by `poly_pan_amount`, with
+unison copies spread around it, using a constant-power pan law. A voice
+patch can also take per-voice signals as control inputs:
+`voice_pitch` (for key tracking, see `bk_voice_pitch_depth()`),
+`voice_pan`, `voice_random`, `voice_velocity` and `voice_gate`. The poly
+fills them for each voice, so a cutoff can follow the keyboard or an LFO
+can run at a different phase in every voice. `bk_poly_set_voices()`
+assigns notes to voices directly, for fixed voice roles and doubled
+notes.
+
+Voice stealing is a sound-design tool too. `poly_voices` limits how many
+voices may sound and can be changed (or modulated) while playing:
+lowering it releases the excess notes chosen by `poly_steal`, raising it
+frees voices. Steal policies include newest (earlier notes hold like a
+drone), highest (the bass is safe) and lowest (the top line is safe), and
+`poly_steal_glide` makes a stolen voice slide to its new note instead of
+restarting, so few voices with long glides smear chords together.
+
+### Layering
+
+`bk_patch_note_zone()` gives a node a key range, a velocity range,
+crossfade edges, transpose, detune and a start delay. Inside a voice
+patch that makes a layered voice: a soft layer that crossfades into a
+hard one with velocity, an octave layer that enters late on the upper
+keys, layers wired into each other. With `bk_poly` nodes it makes a
+split or layered instrument whose parts have their own voice handling
+(a legato bass below a polyphonic pad) and share effects. Layers that
+are not playing are skipped. See `examples/layers.c`.
+
+### Samples
+
+`bk_sampler` plays audio the host owns (a `bk_sample`: float frames,
+mono or stereo, its rate and root key), pitched by the note with key
+tracking, from a start offset, forwards or reversed, looping forwards
+or back and forth with a crossfaded seam, gated or one-shot.
+`bk_sampler_build()` binds a sample to a unit class, so it drops into
+patches and polys like any voice: a sampled attack layered over a
+synthesized body, or several samplers on key zones for a multi-sample
+instrument. Nothing is copied or allocated while playing. See
+`examples/sampler.c`, which also loads a WAV file.
+
+### Mixing
+
+`bk_channel` is a channel strip: trim, polarity, pan (constant power for
+mono, balance for stereo), a dB fader and mute, all smoothed, with
+post-fader outputs for the bus and pre-fader outputs for sends.
+
+`bk_mixer` builds a whole mix into one unit. Channels take a source unit
+(an instrument living in the mixer) or the mixer's own inputs; each
+strip can hold insert effects; buses sum their members into sub-mixes
+that nest under the master; sends tap a channel or bus pre- or
+post-fader into any bus, so a send/return bus is a bus with a fully wet
+effect on it. Every control becomes a param (`drums.level`,
+`keys.send.verb`, `master.glue.threshold`), and solo works across the
+tree without silencing effect returns. See `examples/mixdown.c`.
+
+### Metering
+
+Meters run on the audio thread and publish a snapshot every 2 ms that
+any thread can read without blocking it (`bekkr/meter.h`). Readings are
+in dB, ready to draw, with silence at a fixed floor of -120 dB, and the
+ballistics (needle fall, peak hold, RMS window, clip level) are params.
+
+- **Level** (`bk_level_reading`): peak needle, peak hold, RMS, the
+  highest peak since reset and a clip count, per side; plus stereo
+  correlation and balance (`bk_stereo_reading`). Every mixer strip
+  meters itself post- and pre-fader (`bk_mixer_meter_level`,
+  `bk_mixer_meter_stereo`); `level_meter` meters anything in a patch and
+  gives its level as control signals too.
+- **Loudness** (`bk_loudness_reading`): momentary, short-term and
+  integrated LUFS, loudness range and 4x-oversampled true peak, per
+  BS.1770-4 / EBU R 128, from `loudness_meter`.
+- **Gain reduction** (`bk_dynamics_reading`): current and deepest since
+  reset, from the compressors, glue, multiband, dynamic EQ, ducker and
+  limiter.
+
+Any unit's meters can be found through the class's `meter` hook, and a
+mixer's inserts through `bk_mixer_insert_unit`, so a host can meter a
+whole mix without knowing what is in it. `examples/mixdown.c` prints a
+full set of readings at the end.
+
+`bekkr/harmony.h` builds the chords: scales, chord qualities, diatonic
+chords, voicings and inversions, and voice leading.
+`bekkr/chord_instruments.h` puts it together: ready-made pad, bell and
+noise-chord instruments and a chord follower that walks them through a
+progression (see `examples/chord_pad.c`).
+
+Units that take notes follow one rule: `note_off(f)` releases only the
+note started with `f`. So retriggering is note_off(old) then
+note_on(new), and legato is note_on(new) then note_off(old).
+
+## Units
+
+100 units. Each links to its entry in the generated parameter reference,
+[docs/units.md](docs/units.md).
+
+| Category | Units |
+|---|---|
+| oscillator | [`additive`](docs/units.md#additive), [`fm_osc`](docs/units.md#fm_osc), [`formant_osc`](docs/units.md#formant_osc), [`morph_osc`](docs/units.md#morph_osc), [`noise`](docs/units.md#noise), [`osc`](docs/units.md#osc), [`phase_distortion`](docs/units.md#phase_distortion), [`pulse_osc`](docs/units.md#pulse_osc), [`sampler`](docs/units.md#sampler), [`saw_stack`](docs/units.md#saw_stack), [`sub_osc`](docs/units.md#sub_osc)
+| voice | [`blown_pipe`](docs/units.md#blown_pipe), [`bowed_string`](docs/units.md#bowed_string), [`fm_voice`](docs/units.md#fm_voice), [`plucked_string`](docs/units.md#plucked_string)
+| drum | [`clap`](docs/units.md#clap), [`hat`](docs/units.md#hat), [`kick`](docs/units.md#kick), [`rim`](docs/units.md#rim), [`snare`](docs/units.md#snare)
+| filter | [`comb_resonator`](docs/units.md#comb_resonator), [`dj_filter`](docs/units.md#dj_filter), [`filter_bank`](docs/units.md#filter_bank), [`formant_filter`](docs/units.md#formant_filter), [`ladder`](docs/units.md#ladder), [`lowpass_gate`](docs/units.md#lowpass_gate), [`resonator`](docs/units.md#resonator), [`svf`](docs/units.md#svf), [`vocoder`](docs/units.md#vocoder)
+| eq | [`parametric_eq`](docs/units.md#parametric_eq), [`parametric_eq_stereo`](docs/units.md#parametric_eq_stereo), [`tilt_eq`](docs/units.md#tilt_eq)
+| dynamics | [`compressor`](docs/units.md#compressor), [`ducker`](docs/units.md#ducker), [`dynamic_eq`](docs/units.md#dynamic_eq), [`glue_compressor`](docs/units.md#glue_compressor), [`maximizer`](docs/units.md#maximizer), [`multiband_compressor`](docs/units.md#multiband_compressor), [`step_gate`](docs/units.md#step_gate), [`transient_shaper`](docs/units.md#transient_shaper), [`vca`](docs/units.md#vca)
+| distortion | [`air_exciter`](docs/units.md#air_exciter), [`bitcrusher`](docs/units.md#bitcrusher), [`bus_color`](docs/units.md#bus_color), [`bus_drive`](docs/units.md#bus_drive), [`distort`](docs/units.md#distort), [`saturate`](docs/units.md#saturate), [`tape`](docs/units.md#tape), [`wavefolder`](docs/units.md#wavefolder)
+| modulation | [`chorus`](docs/units.md#chorus), [`flanger`](docs/units.md#flanger), [`phaser`](docs/units.md#phaser), [`ring_modulator`](docs/units.md#ring_modulator), [`rotary`](docs/units.md#rotary), [`wobble_dust`](docs/units.md#wobble_dust)
+| pitch | [`pitch_shift`](docs/units.md#pitch_shift)
+| delay | [`delay`](docs/units.md#delay), [`multitap_delay`](docs/units.md#multitap_delay), [`reverse`](docs/units.md#reverse), [`swell_echo`](docs/units.md#swell_echo), [`tape_echo`](docs/units.md#tape_echo)
+| reverb | [`cloud`](docs/units.md#cloud), [`hall`](docs/units.md#hall), [`plate`](docs/units.md#plate), [`room`](docs/units.md#room), [`rumble`](docs/units.md#rumble), [`spring`](docs/units.md#spring)
+| granular | [`granular_blur`](docs/units.md#granular_blur), [`granular`](docs/units.md#granular), [`granular_freeze`](docs/units.md#granular_freeze), [`granular_scrub`](docs/units.md#granular_scrub)
+| looper | [`stutter`](docs/units.md#stutter), [`tape_loop`](docs/units.md#tape_loop)
+| stereo | [`multiband_imager`](docs/units.md#multiband_imager), [`pan`](docs/units.md#pan), [`spectral_drift`](docs/units.md#spectral_drift), [`stereo_spread`](docs/units.md#stereo_spread), [`stereo_width`](docs/units.md#stereo_width)
+| control | [`combine`](docs/units.md#combine), [`env_ad`](docs/units.md#env_ad), [`env_adsr`](docs/units.md#env_adsr), [`env_ahd`](docs/units.md#env_ahd), [`env_follower`](docs/units.md#env_follower), [`gusts`](docs/units.md#gusts), [`lfo`](docs/units.md#lfo), [`lorenz`](docs/units.md#lorenz), [`mod_delay`](docs/units.md#mod_delay), [`mod_invert`](docs/units.md#mod_invert), [`noise_walk`](docs/units.md#noise_walk), [`pitch_sequencer`](docs/units.md#pitch_sequencer), [`random_lfo`](docs/units.md#random_lfo), [`sample_hold`](docs/units.md#sample_hold), [`slew`](docs/units.md#slew), [`step_sequencer`](docs/units.md#step_sequencer), [`tides`](docs/units.md#tides)
+| utility | [`channel`](docs/units.md#channel), [`gain`](docs/units.md#gain), [`level_meter`](docs/units.md#level_meter), [`loudness_meter`](docs/units.md#loudness_meter), [`trim`](docs/units.md#trim)
+
+## Building
+
+Using CMake:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build          # or ./build/bekkr_tests
+./build/bekkr_docgen > docs/units.md
+```
+
+Or add `src/*.c` to your own build with `include/` on the include path.
+There is nothing to configure.
+
+## References
+
+The designs draw on published work. Each unit lists its own references
+in `docs/units.md` and its header.
+
+- R. Bristow-Johnson, "Cookbook formulae for audio EQ biquad filter coefficients". (EQs, dynamic_eq, bus_color, air_exciter, multiband_imager)
+- J. Chowning, "The synthesis of complex audio spectra by means of frequency modulation", *J. Audio Eng. Soc.* 21(7), 1973. (`fm_voice`)
+- J. Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", *J. Audio Eng. Soc.* 45(9), 1997. (`plate`)
+- H. Dudley, "Remaking speech", *J. Acoust. Soc. Am.* 11(2), 1939. (`vocoder`)
+- D. Giannoulis, M. Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design—A Tutorial and Analysis", *J. Audio Eng. Soc.* 60(6), 2012. (compressors, `dynamic_eq`)
+- A. Huovilainen, "Non-linear digital implementation of the Moog ladder filter", *Proc. DAFx-04*, 2004. (`ladder`)
+- ITU-R Recommendation BS.1770-4, "Algorithms to measure audio programme loudness and true-peak audio level", 2015. (`maximizer` loudness meter)
+- P. R. Cook, *Real Sound Synthesis for Interactive Applications*, A K Peters, 2002. (`blown_pipe`)
+- N. H. Fletcher and T. D. Rossing, *The Physics of Musical Instruments*, 2nd ed., Springer, 1998. (`blown_pipe`)
+- D. A. Jaffe and J. O. Smith, "Extensions of the Karplus-Strong plucked-string algorithm", *Computer Music Journal* 7(2), 1983. (string and pipe models)
+- J.-M. Jot and A. Chaigne, "Digital delay networks for designing artificial reverberators", 90th AES Convention, 1991. (`hall`, `room`)
+- K. Karplus and A. Strong, "Digital synthesis of plucked-string and drum timbres", *Computer Music Journal* 7(2), 1983. (`plucked_string`, `comb_resonator`)
+- P. Kellet, pink noise filter ("economy" version), music-dsp source code archive. (`noise`)
+- O. Niemitalo, "Polynomial interpolators for high-quality resampling of oversampled audio", 2001. (`sampler`)
+- EBU Tech 3341, "Loudness Metering: 'EBU Mode' metering to supplement EBU R 128 loudness normalization", and EBU Tech 3342, "Loudness Range", 2016. (`loudness_meter`)
+- E. N. Lorenz, "Deterministic nonperiodic flow", *J. Atmos. Sci.* 20(2), 1963. (`lorenz`)
+- S. H. Linkwitz, "Active Crossover Networks for Noncoincident Drivers", *J. Audio Eng. Soc.* 24(1), 1976. (multiband units)
+- R. Orban, "A rational technique for synthesizing pseudo-stereo from monophonic sources", *J. Audio Eng. Soc.* 18, 1970. (`stereo_spread`)
+- G. Marsaglia, "Xorshift RNGs", *J. Statistical Software* 8(14), 2003. (random generator)
+- M. E. McIntyre, R. T. Schumacher and J. Woodhouse, "On the oscillations of musical instruments", *J. Acoust. Soc. Am.* 74(5), 1983. (`bowed_string`)
+- M. R. Schroeder, "Natural Sounding Artificial Reverberation", *J. Audio Eng. Soc.* 10(3), 1962. (diffusers, comb reverbs)
+- M. R. Schroeder, "An artificial stereophonic effect obtained from a single audio signal", *J. Audio Eng. Soc.* 6, 1958. (`stereo_spread`)
+- K. Perlin, "Improving noise", *ACM Trans. Graphics* 21(3) (Proc. SIGGRAPH 2002), 2002. (`noise_walk`)
+- A. Simper, "Solving the continuous SVF equations using trapezoidal integration and equivalent currents", technical paper. (drum filters, `air_exciter`)
+- J. O. Smith, "Efficient simulation of the reed-bore and bow-string mechanisms", *Proc. ICMC*, 1986. (`bowed_string`)
+- J. O. Smith, "Physical modeling using digital waveguides", *Computer Music Journal* 16(4), 1992. (`bowed_string`, `blown_pipe`)
+- V. Välimäki and A. Huovilainen, "Antialiasing oscillators in subtractive synthesis", *IEEE Signal Processing Magazine* 24(2), 2007. (polyBLEP oscillators)
+- V. Zavalishin, *The Art of VA Filter Design*, 2012. (state-variable filters)
+
+## License
+
+MIT. See [LICENSE](LICENSE).
