@@ -324,3 +324,12 @@ void bk_unit_process_events(const bk_unit_class *cls, void *unit,
         pos = end;
     }
 }
+
+int bk_unit_main_inputs(const bk_unit_class *cls) {
+    if (!cls) return 0;
+    for (int i = 0; i < cls->num_inputs; i++) {
+        const bk_port_info *p = bk_unit_input(cls, i);
+        if (p && p->kind == BK_PORT_KEY) return i;
+    }
+    return cls->num_inputs;
+}

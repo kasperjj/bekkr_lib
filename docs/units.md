@@ -641,7 +641,7 @@ One-knob tonal balance: tilts the spectrum brighter or darker around a pivot fre
 ## Compressor
 <a id="compressor"></a>
 
-`bk_compressor` · `#include <bekkr/compressor.h>` · dynamics · 1 in / 1 out
+`bk_compressor` · `#include <bekkr/compressor.h>` · dynamics · 2 in / 1 out
 
 Soft-knee compressor for one voice or track: threshold, ratio, attack and release, with gentle automatic makeup so it fades in rather than grabbing.
 
@@ -651,6 +651,14 @@ Soft-knee compressor for one voice or track: threshold, ratio, attack and releas
 | `ratio` | 1 … 20 | 4 | float | How hard it pushes back once over the threshold: 2 is gentle, 4 is firm, 20 is close to limiting. |
 | `attack` | 0.0001 … 0.05 s | 0.0046364 s | float (log) | How fast it clamps down. Slow lets the front of each hit punch through; fast pins transients. |
 | `release` | 0.01 … 1 s | 0.4 s | float (log) | How fast it lets go. Short pumps with the rhythm, long smooths everything into one level. |
+| `sidechain` | Self, Key | Self | enum | What the detector listens to: the signal itself, or the key input (another sound pushes this one down, e.g. a kick ducking a bass). Keyed, there is no makeup gain: between hits the signal passes unchanged. |
+| `key_filter` | 20 … 500 Hz | 20 Hz | float (log) | High-pass on what the detector hears, so low end doesn't drive the compression. 20 is off. |
+
+| Port | Kind | Range | Description |
+|---|---|---|---|
+| in `in` | audio | -1 … 1 | The signal to compress. |
+| in `key` | key | -1 … 1 | Sidechain: what the detector hears when sidechain is key. |
+| out `out` | audio | -1 … 1 | Audio output. |
 
 **Reference:** D. Giannoulis, M. Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design—A Tutorial and Analysis", J. Audio Eng. Soc. 60(6), 2012.
 
@@ -688,7 +696,7 @@ A stereo EQ cut that only happens while a frequency region is too loud: de-essin
 ## Glue Compressor
 <a id="glue_compressor"></a>
 
-`bk_glue_compressor` · `#include <bekkr/glue_compressor.h>` · dynamics · 2 in / 2 out
+`bk_glue_compressor` · `#include <bekkr/glue_compressor.h>` · dynamics · 4 in / 2 out
 
 Stereo bus compressor that makes a mix sound like one thing: bass-free detector, one speed knob from slow bloom to fast pinch, parallel mix, and a touch of warmth when pushed.
 
@@ -698,6 +706,16 @@ Stereo bus compressor that makes a mix sound like one thing: bass-free detector,
 | `ratio` | 1.5 … 10 | 3.2 | float | How hard it compresses: 1.5 is gentle cohesion, 10 is an obvious squash. |
 | `speed` | 0 … 1 | 0.3 | float | Attack and release together: 0 is slow and blooming (30 ms / 1.5 s), 1 is fast and pinching (0.5 ms / 50 ms). Most of the musical range sits in the lower half. |
 | `mix` | 0 … 1 | 1 | float | Parallel blend: 0 is dry, 1 fully compressed. In between keeps the transients while adding weight. |
+| `sidechain` | Self, Key | Self | enum | What the detector listens to: the mix itself, or the key inputs (e.g. a kick or a voice-over pushing the bus down). |
+
+| Port | Kind | Range | Description |
+|---|---|---|---|
+| in `in_left` | audio | -1 … 1 | Left input. |
+| in `in_right` | audio | -1 … 1 | Right input. |
+| in `key_left` | key | -1 … 1 | Sidechain left: heard by the detector when sidechain is key. |
+| in `key_right` | key | -1 … 1 | Sidechain right. |
+| out `out_left` | audio | -1 … 1 | Left audio output. |
+| out `out_right` | audio | -1 … 1 | Right audio output. |
 
 **Reference:** D. Giannoulis, M. Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design—A Tutorial and Analysis", J. Audio Eng. Soc. 60(6), 2012.
 

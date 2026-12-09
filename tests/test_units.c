@@ -262,6 +262,7 @@ void test_sampler(void);
 void test_mixer(void);
 void test_meters(void);
 void test_events(void);
+void test_sidechain(void);
 
 int main(void) {
     test_helpers();
@@ -290,6 +291,7 @@ int main(void) {
     test_mixer();
     test_meters();
     test_events();
+    test_sidechain();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

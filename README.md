@@ -193,7 +193,13 @@ that nest under the master; sends tap a channel or bus pre- or
 post-fader into any bus, so a send/return bus is a bus with a fully wet
 effect on it. Every control becomes a param (`drums.level`,
 `keys.send.verb`, `master.glue.threshold`), and solo works across the
-tree without silencing effect returns. See `examples/mixdown.c`.
+tree without silencing effect returns.
+
+Sidechains: `bk_mixer_sidechain` feeds a strip, pre- or post-fader, into
+an insert's key input, e.g. the kick into a compressor on the bass. The
+compressor and glue compressor have key inputs (port kind
+`BK_PORT_KEY`), a `sidechain` param choosing what the detector hears,
+and the compressor a key filter. See `examples/mixdown.c`.
 
 ### Events and transport
 

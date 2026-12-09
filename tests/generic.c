@@ -112,7 +112,8 @@ static void check_ports(const bk_unit_class *cls) {
                   "%s: %s port %d incomplete", cls->id, dir ? "output" : "input", i);
             if (!p) continue;
             CHECK(p->min < p->max, "%s.%s: port range", cls->id, p->id);
-            CHECK(p->kind == BK_PORT_AUDIO || p->kind == BK_PORT_CONTROL,
+            CHECK(p->kind == BK_PORT_AUDIO || p->kind == BK_PORT_CONTROL ||
+                  (p->kind == BK_PORT_KEY && !dir && i >= bk_unit_main_inputs(cls)),
                   "%s.%s: port kind", cls->id, p->id);
         }
     }

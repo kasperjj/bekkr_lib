@@ -118,7 +118,10 @@ typedef struct bk_delay_line {
 
 typedef enum bk_port_kind {
     BK_PORT_AUDIO = 0,
-    BK_PORT_CONTROL
+    BK_PORT_CONTROL,
+    BK_PORT_KEY       /* sidechain: an audio input that steers the unit (what a
+                         compressor listens to) without being heard. Key
+                         inputs come after a unit's main inputs. */
 } bk_port_kind;
 
 typedef struct bk_port_info {
@@ -340,6 +343,8 @@ void bk_unit_process_events(const bk_unit_class *cls, void *unit,
                             const float *const *in, float *const *out, int frames,
                             const bk_event *events, int num_events,
                             const bk_transport *transport);
+/* The unit's main inputs: its inputs before the first key input. */
+int bk_unit_main_inputs(const bk_unit_class *cls);
 /* Applies one event now (the class's event hook, or the default). */
 void bk_unit_event(const bk_unit_class *cls, void *unit, const bk_event *event);
 void  bk_unit_free(void *unit);
