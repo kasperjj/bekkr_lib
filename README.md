@@ -224,6 +224,36 @@ sequencers, sample & hold, gates and the ducker take the host's tempo,
 and lock to its beat while it plays; when it stops they run on at the
 last tempo. Synced delays take the tempo.
 
+### Sequencing and composing
+
+`bk_sequence` holds notes and parameter automation on a beat timeline:
+notes with start, length, key, velocity and an event target, and
+automation lanes of breakpoints (stepped, linear or smooth) for any
+param. `bk_sequence_player` plays one against the transport, returning
+each block's events sample-accurately, ready for
+`bk_unit_process_events`. It releases what it starts (at note ends,
+when the transport stops or jumps), and takes over a new sequence from
+any thread, at once or exactly at the loop point.
+
+`compose.h` builds and reshapes sequences for generative music in code:
+euclidean and step rhythms, arpeggios, diatonic progressions with voice
+leading, random walks through a scale, transposing by semitones or
+scale steps, quantize, swing, humanize, thinning, and automation waves.
+Everything random is seeded and repeatable.
+
+```c
+bk_sequence *seq = bk_sequence_new(16.0);                 /* four bars */
+bk_seq_place pad = { 0.0, 16.0, 4.0, 0.98, 0.7f, pad_strip };
+bk_seq_progression(seq, 2, BK_SCALE_DORIAN, (int[]){ 0, 3, 6, 0 }, 4, 4, 3,
+                   BK_VOICING_CLOSE, 1, &pad);           /* voice-led */
+bk_seq_place hat = { 0.0, 16.0, 0.25, 0.5, 0.8f, hat_strip };
+bk_seq_euclid(seq, 16, 9, 2, &hat, 60.0f);
+bk_sequence_player_queue(player, seq, BK_SEQ_SWITCH_AT_LOOP);
+```
+
+`examples/generative.c` recomposes a loop on every pass;
+`examples/mixdown.c` plays a written song with mix automation.
+
 ### Metering
 
 Meters run on the audio thread and publish a snapshot every 2 ms that
@@ -317,6 +347,7 @@ in `docs/units.md` and its header.
 - P. Kellet, pink noise filter ("economy" version), music-dsp source code archive. (`noise`)
 - O. Niemitalo, "Polynomial interpolators for high-quality resampling of oversampled audio", 2001. (`sampler`)
 - EBU Tech 3341, "Loudness Metering: 'EBU Mode' metering to supplement EBU R 128 loudness normalization", and EBU Tech 3342, "Loudness Range", 2016. (`loudness_meter`)
+- G. Toussaint, "The Euclidean Algorithm Generates Traditional Musical Rhythms", Proc. BRIDGES, 2005. (`bk_euclid`)
 - E. N. Lorenz, "Deterministic nonperiodic flow", *J. Atmos. Sci.* 20(2), 1963. (`lorenz`)
 - S. H. Linkwitz, "Active Crossover Networks for Noncoincident Drivers", *J. Audio Eng. Soc.* 24(1), 1976. (multiband units)
 - R. Orban, "A rational technique for synthesizing pseudo-stereo from monophonic sources", *J. Audio Eng. Soc.* 18, 1970. (`stereo_spread`)
