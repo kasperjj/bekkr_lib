@@ -121,6 +121,9 @@ float bk_sequence_lane_value(const bk_sequence *s, int lane, double beat);
  * bk_seq_progression writes them for you. */
 bk_status bk_sequence_add_harmony(bk_sequence *s, double beat, const bk_harmony *h);
 int  bk_sequence_num_harmonies(const bk_sequence *s);
+/* Marker i (in beat order) and, if `beat` isn't NULL, its beat; NULL if
+ * out of range. */
+const bk_harmony *bk_sequence_harmony_marker(const bk_sequence *s, int i, double *beat);
 /* The marker in effect at `beat`: the last one at or before it; before
  * the first, the last one (as a loop comes round). NULL if none. */
 const bk_harmony *bk_sequence_harmony_at(const bk_sequence *s, double beat);
@@ -181,6 +184,8 @@ int bk_sequence_player_render(bk_sequence_player *p, const bk_transport *t, int 
 const bk_harmony *bk_sequence_player_harmony(const bk_sequence_player *p);
 /* Events dropped so far for lack of room. */
 int bk_sequence_player_dropped(const bk_sequence_player *p);
+/* How many times a queued sequence has taken over (audio thread's count). */
+uint32_t bk_sequence_player_switches(const bk_sequence_player *p);
 /* Audio thread: thins the notes for event target `target` (-1: every
  * target without a setting of its own) to `density`, 0 .. 1: 1 plays
  * them all, 0 none. Which notes go is fixed per note: off the beat

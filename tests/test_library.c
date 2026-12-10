@@ -295,6 +295,157 @@ static void test_errors(void) {
     bk_library_free(lib);
 }
 
+/* ── Scores ───────────────────────────────────────────────────────── */
+
+static const char *k_score_doc =
+    "{ \"bekkr\": 1, \"items\": {\n"
+    "  \"inst\": { \"kind\": \"preset\", \"preset\": \"bell\" },\n"
+    "  \"m\": { \"kind\": \"mixer\", \"strips\": {\n"
+    "    \"bass\": { \"source\": \"inst\" }, \"chords\": { \"source\": \"inst\" }, \"arp\": { \"source\": \"inst\" },\n"
+    "    \"lead\": { \"source\": \"inst\" }, \"hats\": { \"source\": \"inst\" }, \"fill\": { \"source\": \"inst\" } } },\n"
+    "  \"tune\": { \"kind\": \"score\", \"length\": 16, \"mixer\": \"m\", \"seed\": 3, \"key\": \"D\", \"scale\": \"minor\",\n"
+    "    \"motifs\": { \"idea\": { \"generate\": { \"length\": 4, \"step\": 0.5, \"notes\": 5 } },\n"
+    "                \"answer\": { \"from\": \"idea\", \"ops\": [{ \"invert\": true }, { \"end_on\": 0 }] } },\n"
+    "    \"parts\": {\n"
+    "      \"chords\": { \"make\": \"progression\", \"target\": \"chords\", \"step\": 4,\n"
+    "                  \"markov\": { \"count\": 4, \"start\": \"i\", \"end\": \"V\" } },\n"
+    "      \"bass\": { \"make\": \"euclid\", \"target\": \"bass\", \"steps\": 8, \"pulses\": 3, \"step\": 0.5, \"note\": \"root\" },\n"
+    "      \"arp\": { \"make\": \"arpeggio\", \"target\": \"arp\", \"pattern\": \"up_down\", \"step\": 0.25 },\n"
+    "      \"lead\": { \"make\": \"form\", \"target\": \"lead\", \"form\": \"AB\", \"motifs\": [\"idea\", \"answer\"],\n"
+    "                \"section\": 8, \"vary\": false, \"fit\": false },\n"
+    "      \"hats\": { \"make\": \"rhythm\", \"target\": \"hats\", \"pattern\": \"..x...x.\", \"note\": 80,\n"
+    "                \"transform\": [{ \"humanize\": [0.01, 0.2] }, { \"swing\": [0.5, 0.5] }] },\n"
+    "      \"fill\": { \"make\": \"walk\", \"target\": \"fill\", \"start\": 12, \"every\": 2, \"offset\": 1 },\n"
+    "      \"swell\": { \"make\": \"ramp\", \"param\": \"chords.level\", \"from\": -12, \"to\": 0, \"curve\": \"smooth\" }\n"
+    "    } },\n"
+    "  \"play\": { \"kind\": \"engine\", \"root\": \"m\", \"tempo\": 240, \"play\": true,\n"
+    "    \"players\": { \"music\": { \"score\": \"tune\" } }, \"harmony\": \"music\" }\n"
+    "} }\n";
+
+/* Notes of strip `target`, as text, for comparing. */
+static void notes_of(const bk_sequence *s, int target, char *out, size_t size) {
+    out[0] = 0;
+    const bk_seq_note *n = bk_sequence_notes_const(s);
+    for (int i = 0; i < bk_sequence_num_notes(s); i++) {
+        if (n[i].target != target) continue;
+        size_t len = strlen(out);
+        snprintf(out + len, size - len, "%.4f:%.2f:%.0f ", n[i].start, n[i].length, n[i].key);
+    }
+}
+
+static int count_target(const bk_sequence *s, int target) {
+    int c = 0;
+    for (int i = 0; i < bk_sequence_num_notes(s); i++) c += bk_sequence_notes_const(s)[i].target == target;
+    return c;
+}
+
+static void test_scores(void) {
+    bk_json_error err;
+    bk_library *lib = bk_library_load(k_score_doc, strlen(k_score_doc), NULL, &err);
+    CHECK(lib != NULL, "loads (%d:%d %s)", err.line, err.column, err.message);
+    if (!lib) return;
+    const int bass = bk_library_strip(lib, "m", "bass"), arp = bk_library_strip(lib, "m", "arp"),
+              lead = bk_library_strip(lib, "m", "lead"), hats = bk_library_strip(lib, "m", "hats"),
+              fill = bk_library_strip(lib, "m", "fill");
+    bk_sequence *a0 = bk_library_compose(lib, "tune", 0), *b0 = bk_library_compose(lib, "tune", 0);
+    bk_sequence *a1 = bk_library_compose(lib, "tune", 1), *a2 = bk_library_compose(lib, "tune", 2);
+    CHECK(a0 && b0 && a1 && a2, "composes: %s", bk_library_error(lib));
+    CHECK(strcmp(bk_library_warnings(lib), "") == 0, "no warnings: %s", bk_library_warnings(lib));
+    if (!(a0 && b0 && a1 && a2)) return;
+    static char x[16384], y[16384];
+    int same = 1;
+    for (int t = 0; t < 8; t++) {
+        notes_of(a0, t, x, sizeof(x));
+        notes_of(b0, t, y, sizeof(y));
+        same &= strcmp(x, y) == 0;
+    }
+    CHECK(same && bk_sequence_num_notes(a0) == bk_sequence_num_notes(b0), "a pass is the same every time");
+    notes_of(a0, arp, x, sizeof(x));
+    notes_of(a1, arp, y, sizeof(y));
+    CHECK(strcmp(x, y) != 0, "the next pass is a new take");
+    notes_of(a0, lead, x, sizeof(x));
+    notes_of(a2, lead, y, sizeof(y));
+    CHECK(x[0] && strcmp(x, y) == 0, "a part that doesn't vary stays");
+    CHECK(count_target(a0, fill) == 0 && count_target(a2, fill) == 0 && count_target(a1, fill) > 0,
+          "every 2, offset 1: odd passes only");
+    CHECK(count_target(a0, hats) == 16, "rhythm: the pattern repeats to fill (%d)", count_target(a0, hats));
+
+    /* the harmony: four chords, from i to V, and parts follow it */
+    int ok = bk_sequence_num_harmonies(a0) == 4;
+    double beat;
+    const bk_harmony *h0 = bk_sequence_harmony_marker(a0, 0, &beat);
+    const bk_harmony *h3 = bk_sequence_harmony_marker(a0, 3, NULL);
+    ok &= h0 && beat == 0.0 && h0->key == 2 && h3 != NULL;
+    int has_a = 0;   /* V of D minor is A (C# in harmonic, C in natural): root A */
+    for (int i = 0; h3 && i < h3->chord_size; i++) has_a |= h3->chord[i] % 12 == 9;
+    CHECK(ok && has_a, "progression: 4 markers, i .. V");
+    int follow = 1, nb = 0;
+    const bk_seq_note *n = bk_sequence_notes_const(a0);
+    for (int i = 0; i < bk_sequence_num_notes(a0); i++) {
+        const bk_harmony *h = bk_sequence_harmony_at(a0, n[i].start + 1e-9);
+        int pc = ((int)n[i].key % 12 + 12) % 12, in = 0;
+        for (int j = 0; h && j < h->chord_size; j++) in |= h->chord[j] % 12 == pc;
+        if (n[i].target == arp) follow &= in;
+        if (n[i].target == bass) { follow &= in && n[i].key >= 36 && n[i].key < 48; nb++; }
+    }
+    CHECK(follow && nb == 12, "arpeggio and root bass follow the chords (%d bass notes)", nb);
+    CHECK(bk_sequence_num_lanes(a0) == 1 && fabsf(bk_sequence_lane_value(a0, 0, 0.0) + 12.0f) < 1e-4f &&
+          fabsf(bk_sequence_lane_value(a0, 0, 16.0)) < 1e-4f, "ramp lane");
+    bk_sequence_free(a0); bk_sequence_free(b0); bk_sequence_free(a1); bk_sequence_free(a2);
+
+    /* an engine follows the score: a new pass each time round */
+    bk_engine *e = bk_library_engine(lib, "play", 48000.0f);
+    CHECK(e != NULL, "engine: %s", bk_library_error(lib));
+    if (e) {
+        static float l[512], r[512];
+        float *o[2] = { l, r };
+        float pk = 0.0f;
+        /* 16 beats at 240 BPM: 4 s a pass; play 13 s */
+        for (int blk = 0; blk < 48000 * 13 / 512; blk++) {
+            if (blk % 8 == 0) bk_library_update(lib, e);   /* a game frame every 8 blocks */
+            bk_engine_process(e, NULL, o, 512);
+            for (int i = 0; i < 512; i++) pk = fmaxf(pk, fabsf(l[i]));
+        }
+        bk_music_time t;
+        bk_engine_time(e, &t);
+        uint32_t pass = bk_library_score_pass(lib, e, 0);
+        CHECK(pk > 0.01f && pass == 3 && t.switches[0] == 4, "passes follow each other (pass %u, %u switches, peak %g)",
+              pass, t.switches[0], pk);
+        CHECK(bk_library_play_score(lib, e, 0, NULL, BK_NOW) && bk_library_score_pass(lib, e, 0) == 0, "stop following");
+    }
+    bk_engine_free(e);
+    CHECK(bk_library_check(lib, NULL, 0) == 0, "everything checks: %s", bk_library_error(lib));
+    bk_library_free(lib);
+
+    char buf[600];
+    struct { const char *parts, *expect; } cases[] = {
+        { "\"p\": { \"make\": \"magic\" }", "items.s.parts.p: 'make' is notes, sequence, euclid, rhythm, progression, "
+                                          "arpeggio, walk, motif, form, ramp or wave" },
+        { "\"p\": { \"make\": \"progression\", \"chords\": [\"I\", \"IX\"] }",
+          "items.s.parts.p.chords: a chord is a degree: 0 .. 6 or I, ii, iii, IV, V, vi, vii" },
+        { "\"p\": { \"make\": \"motif\", \"motif\": \"nope\" }",
+          "items.s.parts.p.motif: no motif 'nope' in the score's \"motifs\"" },
+        { "\"p\": { \"make\": \"rhythm\", \"pattern\": \"x.y.\" }", "items.s.parts.p: a pattern is x (hit) and . (rest)" },
+        { "\"p\": { \"make\": \"euclid\", \"transform\": [{ \"wobble\": 1 }] }",
+          "items.s.parts.p.transform.0: 'wobble': transpose n, transpose_scale n, thin keep, quantize [grid, strength], "
+          "swing [grid, amount], humanize [timing, velocity] or velocity [scale, offset]" },
+        { "\"p\": { \"make\": \"sequence\", \"sequence\": \"s\" }", "items.s.parts.p: score 's' uses itself" },
+    };
+    ok = 1;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char doc[1024];
+        snprintf(doc, sizeof(doc), "{ \"bekkr\": 1, \"items\": { \"s\": { \"kind\": \"score\", \"parts\": { %s } } } }",
+                 cases[i].parts);
+        bk_library *l2 = bk_library_load(doc, strlen(doc), NULL, NULL);
+        bk_sequence *sq = l2 ? bk_library_compose(l2, "s", 0) : NULL;
+        snprintf(buf, sizeof(buf), "%s", sq ? "(composed)" : l2 ? bk_library_error(l2) : "(didn't load)");
+        if (strcmp(buf, cases[i].expect) != 0) { printf("  case %d: %s\n", (int)i, buf); ok = 0; }
+        bk_sequence_free(sq);
+        bk_library_free(l2);
+    }
+    CHECK(ok, "score errors say where and what");
+}
+
 /* examples/world.json stays valid and clean (run from the repo or build/). */
 static void test_example_file(void) {
     const char *paths[2] = { "examples/world.json", "../examples/world.json" };
@@ -315,6 +466,7 @@ static void test_example_file(void) {
 
 void test_library(void) {
     test_example_file();
+    test_scores();
     test_builds_like_c();
     test_save_and_edit();
     test_errors();
