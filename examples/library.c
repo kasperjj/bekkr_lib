@@ -7,8 +7,9 @@
  * builds its engine and plays 40 seconds as a game might: calm, then
  * the "tension" macro rises over a few bars (the hats come in, the
  * bass filter opens), coins are picked up on the beat, something
- * explodes, and things calm down again. All the sound design lives in
- * the JSON; this file only knows the names in it.
+ * explodes, and things calm down again. The music is a score, composed
+ * afresh every 8 bars (bk_library_update, once a game frame). All the
+ * sound design lives in the JSON; this file only knows the names in it.
  *
  * Usage: library [world.json] [out.wav]
  */
@@ -97,6 +98,7 @@ int main(int argc, char **argv) {
         if (AT(26.0)) bk_engine_sfx(e, sfx, boom, 4.0f, 1.0f, 0.0f, 1.0f, BK_NOW);
         if (AT(27.0)) bk_engine_macro(e, tension, 0.1f, 8.0, BK_NEXT_BAR);   /* and calm */
 #undef AT
+        if ((at / BLOCK) % 12 == 0) bk_library_update(lib, e);   /* a game frame, ~60 a second */
         int n = total - at < BLOCK ? total - at : BLOCK;
         bk_engine_process(e, NULL, out, n);
         for (int i = 0; i < n; i++) {
@@ -106,7 +108,8 @@ int main(int argc, char **argv) {
         }
     }
     fclose(f);
-    printf("wrote %s (%d s, peak %.2f)\n", path, SECONDS, peak);
+    printf("wrote %s (%d s, peak %.2f, pass %u of the score)\n", path, SECONDS, peak,
+           bk_library_score_pass(lib, e, bk_library_player(lib, "game", "music")));
     bk_engine_free(e);
     bk_library_free(lib);
     return 0;

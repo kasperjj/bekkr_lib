@@ -21,7 +21,8 @@
  *
  * Kinds: unit (a built-in or custom unit with its own defaults), preset
  * (the chord instruments and sound effect recipes), sampler, patch,
- * poly, mixer, sfx (a bk_sfx effect set), sequence and engine. Items
+ * poly, mixer, sfx (a bk_sfx effect set), sequence, score (how to
+ * compose a sequence, afresh every pass) and engine. Items
  * refer to each other, and to params and ports, by name, never by
  * index; values are in the params' own units, and enum params take
  * their choice names. docs/format.md describes every kind and field.
@@ -111,8 +112,8 @@ void bk_library_reset(bk_library *lib);
  * init: it plays like the original, but type-specific calls (e.g.
  * bk_poly_voice) don't see through it. */
 const bk_unit_class *bk_library_class(bk_library *lib, const char *name);
-/* A new sequence from a sequence item, yours to free or hand on (e.g.
- * to bk_engine_queue). NULL on error. */
+/* A new sequence from a sequence item (or pass 0 of a score), yours to
+ * free or hand on (e.g. to bk_engine_queue). NULL on error. */
 bk_sequence *bk_library_sequence(bk_library *lib, const char *name);
 /* A new engine from an engine item: its root built and instanced, its
  * players, macros, tempo and starting sequences set up (and playing, if
@@ -130,6 +131,32 @@ const char *bk_library_warnings(const bk_library *lib);
  * one that fails, a line each, into `report` (may be NULL). Returns the
  * number that failed. Good for tools and for a game's asset checks. */
 int bk_library_check(bk_library *lib, char *report, size_t size);
+
+/* ── Scores: music composed afresh every pass ─────────────────────── */
+/* A score item describes how to compose: a progression from a Markov
+ * chain, a melody from motifs in a form, an euclidean groove, a walking
+ * bass, automation, with transforms. Every pass of it is composed anew
+ * from its seed and the pass number: pass n is always the same music,
+ * pass n + 1 a new take that keeps whatever the score holds fixed. */
+
+/* Pass `pass` of a score, as a new sequence (yours). NULL on error.
+ * bk_library_sequence on a score gives pass 0. */
+bk_sequence *bk_library_compose(bk_library *lib, const char *score, uint32_t pass);
+/* Starts `player` of `e` on pass 0 of `score` at `when`, and has
+ * bk_library_update keep it fed: each time a pass takes over, the next
+ * one is composed and queued to follow at the loop. NULL `score` stops
+ * following (what plays keeps looping). Engine items whose players name
+ * a "score" start this way by themselves. 1 on success, 0 on error. */
+int bk_library_play_score(bk_library *lib, bk_engine *e, int player, const char *score, double when);
+/* Call from the game thread, e.g. once a frame: composes and queues the
+ * next pass for every player of `e` following a score (only while the
+ * transport plays), and frees what the engine is done with
+ * (bk_engine_collect). Composing takes well under a millisecond for
+ * typical scores. Returns how many scores failed to compose (they stop
+ * following; bk_library_error says why). */
+int bk_library_update(bk_library *lib, bk_engine *e);
+/* The pass playing (or about to) on a following player; 0 otherwise. */
+uint32_t bk_library_score_pass(const bk_library *lib, const bk_engine *e, int player);
 
 /* ── Names to indices, for running ────────────────────────────────── */
 

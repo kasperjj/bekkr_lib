@@ -147,12 +147,16 @@ void bk_engine_free(bk_engine *e) {
 
 void *bk_engine_unit(bk_engine *e) { return e ? e->unit : NULL; }
 
+static void publish(bk_engine *e);
+
 int bk_engine_add_player(bk_engine *e) {
     if (!e || e->nplayers >= BK_ENGINE_MAX_PLAYERS) return -1;
     bk_sequence_player *p = bk_sequence_player_new(e->sample_rate);
     if (!p) return -1;
     e->players[e->nplayers] = p;
-    return e->nplayers++;
+    int i = e->nplayers++;
+    publish(e);   /* so the readout knows the player before the first block */
+    return i;
 }
 
 int bk_engine_add_macro(bk_engine *e, float value) {
@@ -539,6 +543,9 @@ static void publish(bk_engine *e) {
     m.beat_in_bar = (t->beat - b * bar) * (double)m.beat_unit / 4.0;
     m.num_macros = e->nmacros;
     for (int i = 0; i < BK_ENGINE_MAX_MACROS; i++) m.macro[i] = i < e->nmacros ? (float)e->macros[i].value : 0.0f;
+    m.num_players = e->nplayers;
+    for (int i = 0; i < BK_ENGINE_MAX_PLAYERS; i++)
+        m.switches[i] = i < e->nplayers ? bk_sequence_player_switches(e->players[i]) : 0;
     m.has_harmony = e->has_harmony;
     if (e->has_harmony) m.harmony = e->harmony;
     else memset(&m.harmony, 0, sizeof(m.harmony));

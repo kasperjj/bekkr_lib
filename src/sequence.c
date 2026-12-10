@@ -254,6 +254,12 @@ bk_status bk_sequence_add_harmony(bk_sequence *s, double beat, const bk_harmony 
 
 int bk_sequence_num_harmonies(const bk_sequence *s) { return s ? s->nm : 0; }
 
+const bk_harmony *bk_sequence_harmony_marker(const bk_sequence *s, int i, double *beat) {
+    if (!s || i < 0 || i >= s->nm) return NULL;
+    if (beat) *beat = s->marks[i].beat;
+    return &s->marks[i].h;
+}
+
 const bk_harmony *bk_sequence_harmony_at(const bk_sequence *s, double beat) {
     if (!s || s->nm == 0) return NULL;
     int lo = 0, hi = s->nm;   /* first marker after beat */
@@ -329,6 +335,7 @@ struct bk_sequence_player {
     float dens_all;                  /* target -1 */
     double bar;                      /* beats in a bar, from the transport */
     int dropped;
+    uint32_t switches;
     bk_event scratch[SCRATCH];
     int nscratch;
     /* the block being rendered */
@@ -414,6 +421,7 @@ static void retire(bk_sequence_player *p, bk_sequence *s) {
 }
 
 int bk_sequence_player_dropped(const bk_sequence_player *p) { return p ? p->dropped : 0; }
+uint32_t bk_sequence_player_switches(const bk_sequence_player *p) { return p ? p->switches : 0; }
 
 const bk_harmony *bk_sequence_player_harmony(const bk_sequence_player *p) {
     return p && p->has_harmony ? &p->harmony : NULL;
@@ -624,6 +632,7 @@ static void switch_to_held(bk_sequence_player *p, double at) {
     retire(p, p->cur);
     p->cur = p->held;
     p->held = NULL;
+    p->switches++;
     if (p->cur->once) {   /* plays once, from here */
         p->origin = at;
         p->loop = 0;

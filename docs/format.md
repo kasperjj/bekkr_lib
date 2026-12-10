@@ -1,8 +1,8 @@
 # The library format
 
 A bekkr library is a JSON file that describes a sound world as data:
-synth patches, instruments, mixers, sound effects, sequences and engine
-setups. A game loads one and builds what it needs. Tools edit the same
+synth patches, instruments, mixers, sound effects, sequences, scores
+(music composed afresh every time it comes round) and engine setups. A game loads one and builds what it needs. Tools edit the same
 document and save it back. `bekkr/library.h` is the API and
 `bekkr/json.h` the document model.
 
@@ -246,6 +246,129 @@ Each effect needs a `recipe` (`coin`, `laser`, `jump`, `blip`,
   - `scale`: a name from `bk_scale_name`;
   - `chord`: MIDI notes.
 
+## score
+
+How to compose a sequence, rather than the sequence itself. Every pass
+is composed anew from the score's seed and the pass number. Pass *n* is
+always the same music, and pass *n* + 1 is a new take on it. An engine
+player that names a score keeps going this way, one pass after another.
+
+```json
+"chase": { "kind": "score", "length": 32, "mixer": "main", "seed": 7, "key": "A", "scale": "minor",
+  "motifs": {
+    "idea":  { "generate": { "length": 4, "step": 0.5, "notes": 5, "low": -2, "high": 5 } },
+    "reply": { "from": "idea", "ops": [{ "retrograde": true }, { "end_on": 4 }] }
+  },
+  "parts": {
+    "chords": { "make": "progression", "target": "chords", "step": 8, "markov": { "start": "i", "end": "V" } },
+    "bass":   { "make": "rhythm", "target": "bass", "pattern": "x..x..x.x..x.x..", "note": "root", "octave": 2 },
+    "kick":   { "make": "euclid", "target": "kick", "steps": 16, "pulses": 4, "note": 36 },
+    "hats":   { "make": "euclid", "target": "hats", "steps": 16, "pulses": 11, "note": 72,
+                "transform": [{ "thin": 0.85 }, { "swing": [0.5, 0.3] }] },
+    "theme":  { "make": "form", "target": "lead", "form": "AA'BA", "motifs": ["idea", "reply"],
+                "section": 8, "vary": false },
+    "fill":   { "make": "walk", "target": "lead", "start": 28, "every": 2, "offset": 1 },
+    "open":   { "make": "ramp", "param": "bass.source.cutoff", "from": 300, "to": 1200 }
+  }
+}
+```
+
+The score's own fields:
+
+- `length` in beats (default 16);
+- `mixer`, for strip names;
+- `seed` (default 1);
+- `key` and `scale`: the defaults for every part (C major if not
+  given);
+- `motifs` and `parts`.
+
+### Parts
+
+Parts are composed in order. Each part works on a sequence of its own
+that holds the chords written by the parts before it, so later parts
+can follow them. The part's transforms run on that sequence, and then
+it is merged into the result. Put the progression first.
+
+Every part takes:
+
+- `make`: what to make (see below);
+- `target`: the strip its notes go to;
+- `start`, `end`: the span in beats. `end` 0 means the score's length.
+- `step`: the grid in beats. `gate`: note length in steps.
+  `velocity`: 0..1. Defaults depend on `make`.
+- `key`, `scale`: override the score's.
+- `vary`: default true. A part with `"vary": false` is the same in every
+  pass: a theme to recognize, a groove that holds. Parts that fit to
+  chords still follow the chords of the pass.
+- `every`, `offset`: plays only on passes where
+  `pass % every == offset`. A fill every other time round is
+  `"every": 2, "offset": 1`.
+- `chance`: the probability (0..1) that the part plays on a given pass.
+- `transform`: a list applied in order. Each entry is one of:
+  - `{"transpose": semitones}`;
+  - `{"transpose_scale": degrees}`;
+  - `{"thin": keep}`;
+  - `{"quantize": [grid, strength]}`;
+  - `{"swing": [grid, amount]}`;
+  - `{"humanize": [timing, velocity]}`;
+  - `{"velocity": [scale, offset]}`.
+
+### What a part can make
+
+| `make` | fields | what it does |
+|---|---|---|
+| `notes` | `notes`: `[start, length, key, velocity, target]` | as written, from `start` |
+| `sequence` | `sequence`: an item | a sequence, or this pass of another score |
+| `euclid` | `steps`, `pulses`, `rotation`, `note`, `octave` | an even spread of hits (Toussaint) |
+| `rhythm` | `pattern` (`"x..x.x.."` or `[1,0,0,1]`), `note`, `octave` | a pattern, repeated |
+| `progression` | `chords` (degrees or `"I"`, `"ii"`, `"V7"`, ...) or `markov`; `size`, `octave`, `voicing`, `voice_lead` | block chords, one per `step` (default 4), with harmony markers |
+| `arpeggio` | `chord` (notes), `pattern` (`up`, `down`, `up_down`, `random`, `as_given`), `octaves` | broken chords; without `chord`, the chords so far, each over its own span |
+| `walk` | `octave`, `low`, `high`, `max_step`, `pattern` | a random walk through the scale |
+| `motif` | `motif`, `octave`, `fit` | a motif, repeated to fill the span |
+| `form` | `form` (`"AA'BA"`), `motifs` (A, B, ...), `section`, `variation`, `cadence`, `octave`, `fit` | motifs arranged into a piece (bekkr/motif.h) |
+| `ramp` | `param` (and `target`), `from`, `to`, `curve` | an automation move over the span |
+| `wave` | `param` (and `target`), `wave`, `period`, `lo`, `hi` | an automation wave |
+
+For `euclid` and `rhythm`, `note` sets what each hit plays:
+
+- a note number;
+- `"root"`: the chord's root in `octave` (default 2);
+- `"chord"`: the whole chord.
+
+`markov` makes a progression from a Markov chain over the seven
+degrees (bekkr/markov.h). It takes:
+
+- `harmony`: use the common-practice root progressions (Piston). This
+  is the default unless `learn` is given.
+- `learn`: example progressions to learn from;
+- `count`: chords (default: as many as fit);
+- `start` and `end` degrees. With `end`, the walk is made to arrive
+  there.
+
+### Motifs
+
+A motif is one of the following:
+
+- `{"notes": [[start, length, degree, velocity], ...], "length": beats}`;
+- `{"generate": {"length", "step", "notes", "low", "high", "leap", "seed"}}`;
+- `{"from": "another"}`;
+- the name of one of the score's `motifs`.
+
+Any of these can take `"ops"`, applied in order:
+
+- `{"transpose": degrees}`;
+- `{"invert": true}`, `{"retrograde": true}`;
+- `{"stretch": factor}`;
+- `{"fragment": [from, to]}`;
+- `{"mutate": amount}`;
+- `{"end_on": degree}`;
+- `{"append": motif}`.
+
+Degrees count scale steps from the tonic, so 7 is an octave up. A
+score's named motifs are the same in every pass unless they say
+`"vary": true`. That is what keeps a theme recognizable while
+everything around it changes.
+
 ## engine
 
 ```json
@@ -264,7 +387,9 @@ Each effect needs a `recipe` (`coin`, `laser`, `jump`, `blip`,
 - **`tempo`:** BPM, default 120. **`signature`:** `[beats, unit]`.
 - **`play`:** start the transport at once.
 - **`players`:** each has:
-  - `sequence`: queued at once;
+  - `sequence`: queued at once; or
+  - `score`: pass 0 queued at once, and each later pass composed and
+    queued as the one before takes over (see `bk_library_update`);
   - `loop`: default true;
   - `origin`: in beats.
 - **`harmony`:** the player whose harmony markers set the music's key
@@ -296,7 +421,11 @@ if (!e) log("%s", bk_library_error(lib));
 int tension = bk_library_macro(lib, "game", "tension");
 int fx      = bk_library_strip(lib, "main", "sfx");
 int coin    = bk_library_effect(lib, "effects", "coin");
+/* each game frame: */
+bk_library_update(lib, e);   /* composes the next pass of each score; collects */
 /* ... bk_engine_macro(e, tension, 0.8f, 4.0, BK_NEXT_BAR); ... */
+/* switch the music to another score at the next bar: */
+bk_library_play_score(lib, e, bk_library_player(lib, "game", "music"), "boss", BK_NEXT_BAR);
 bk_engine_free(e);
 bk_library_free(lib);
 ```

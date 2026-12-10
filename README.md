@@ -405,8 +405,19 @@ reading, and writes numbers exactly. They then rebuild and save. Keys
 bekkr doesn't know are kept, and `"ui"` blocks hold a tool's own data.
 Errors point into the document (`items.acid.wires.2: node 'osc' (osc)
 has no output 'outt'`). A resolver callback supplies samples and the
-host's own units. `examples/library.c` plays `examples/world.json` the
-way a game would.
+host's own units.
+
+A score item describes how to compose rather than what to play:
+- a progression from a Markov chain;
+- a bass on the chords' roots;
+- a theme in an AA'BA form;
+- euclidean drums with swing.
+
+Each pass is composed anew from its seed and the pass number. A game
+calls `bk_library_update` once a frame to keep the next pass queued, so
+the music never quite repeats. Parts marked `"vary": false` stay put,
+which keeps the theme recognizable. `examples/library.c` plays
+`examples/world.json` the way a game would.
 
 ### Metering
 

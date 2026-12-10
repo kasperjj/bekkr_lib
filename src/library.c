@@ -22,45 +22,18 @@
 #include "bekkr/poly.h"
 #include "bekkr/sfx.h"
 #include "bekkr/sfx_recipes.h"
-
-typedef void (*free_fn)(const bk_unit_class *);
-
-typedef struct {
-    const bk_unit_class *cls;
-    free_fn release;
-} owned_t;
-
-typedef struct {
-    char *name;
-    const bk_unit_class *cls;    /* what bk_library_class returns */
-    owned_t *owned;              /* classes to free with it, in build order */
-    int nowned, capowned;
-    char **strips;               /* mixers: strip names by index */
-    int nstrips;
-} entry_t;
-
-struct bk_library {
-    bk_json *doc;
-    bk_library_resolver res;
-    entry_t *cache;
-    int ncache, capcache;
-    char *building[64];          /* the chain being built, to catch cycles */
-    int depth;
-    char error[512];
-    char *warnings;
-    size_t nwarn;
-};
+#include "library_internal.h"
 
 /* ── Small helpers ────────────────────────────────────────────────── */
 
-static char *dup_str(const char *s) {
+char *bkl_dup_str(const char *s) {
     size_t n = strlen(s) + 1;
     char *d = (char *)malloc(n);
     if (d) memcpy(d, s, n);
     return d;
 }
 
-static int fail(bk_library *lib, const char *path, const char *fmt, ...) {
+int bkl_fail(bk_library *lib, const char *path, const char *fmt, ...) {
     char msg[400];
     va_list ap;
     va_start(ap, fmt);
@@ -70,7 +43,7 @@ static int fail(bk_library *lib, const char *path, const char *fmt, ...) {
     return 0;
 }
 
-static void warn(bk_library *lib, const char *path, const char *fmt, ...) {
+void bkl_warn(bk_library *lib, const char *path, const char *fmt, ...) {
     char line[512], msg[400];
     va_list ap;
     va_start(ap, fmt);
@@ -88,45 +61,45 @@ static void warn(bk_library *lib, const char *path, const char *fmt, ...) {
 
 /* Warns about keys of `obj` not in the NULL-terminated `known` ("ui" is
  * always allowed). */
-static void check_keys(bk_library *lib, const bk_json *obj, const char *path, const char *const *known) {
+void bkl_check_keys(bk_library *lib, const bk_json *obj, const char *path, const char *const *known) {
     for (int i = 0; i < bk_json_size(obj); i++) {
         const char *k = bk_json_key(obj, i);
         if (!k || strcmp(k, "ui") == 0) continue;
         int ok = 0;
         for (const char *const *q = known; *q && !ok; q++) ok = strcmp(*q, k) == 0;
-        if (!ok) warn(lib, path, "unknown key '%s' (ignored)", k);
+        if (!ok) bkl_warn(lib, path, "unknown key '%s' (ignored)", k);
     }
 }
 
-static int valid_name(const char *s) {
+int bkl_valid_name(const char *s) {
     if (!s || !*s || strlen(s) > 64) return 0;
     for (; *s; s++)
         if (!(isalnum((unsigned char)*s) || *s == '_' || *s == '-')) return 0;
     return 1;
 }
 
-static int is_number(const bk_json *v) { return bk_json_type_of(v) == BK_JSON_NUMBER; }
+int bkl_is_number(const bk_json *v) { return bk_json_type_of(v) == BK_JSON_NUMBER; }
 
 /* A number field, `def` if missing; 0 (and an error) if present but not
  * a number. */
-static int num_field(bk_library *lib, const bk_json *obj, const char *key, double def, double *out,
+int bkl_num_field(bk_library *lib, const bk_json *obj, const char *key, double def, double *out,
                      const char *path) {
     const bk_json *v = bk_json_get(obj, key);
     if (!v) { *out = def; return 1; }
-    if (!is_number(v)) return fail(lib, path, "'%s' must be a number", key);
+    if (!bkl_is_number(v)) return bkl_fail(lib, path, "'%s' must be a number", key);
     *out = bk_json_number(v, def);
     return 1;
 }
 
-static int bool_field(bk_library *lib, const bk_json *obj, const char *key, int def, int *out, const char *path) {
+int bkl_bool_field(bk_library *lib, const bk_json *obj, const char *key, int def, int *out, const char *path) {
     const bk_json *v = bk_json_get(obj, key);
     if (!v) { *out = def; return 1; }
     if (bk_json_type_of(v) == BK_JSON_BOOL) { *out = bk_json_boolean(v, def); return 1; }
-    if (is_number(v)) { *out = bk_json_number(v, 0) != 0.0; return 1; }
-    return fail(lib, path, "'%s' must be true or false", key);
+    if (bkl_is_number(v)) { *out = bk_json_number(v, 0) != 0.0; return 1; }
+    return bkl_fail(lib, path, "'%s' must be true or false", key);
 }
 
-static int str_eq_ci(const char *a, const char *b) {
+int bkl_str_eq_ci(const char *a, const char *b) {
     for (; *a && *b; a++, b++) {
         char x = (char)tolower((unsigned char)*a), y = (char)tolower((unsigned char)*b);
         if (x == '_' || x == '-') x = ' ';
@@ -138,12 +111,12 @@ static int str_eq_ci(const char *a, const char *b) {
 
 /* The value for param `pi` from JSON: a number, true / false, or an enum
  * choice by name. */
-static int param_value(bk_library *lib, const bk_param_info *pi, const bk_json *v, float *out, const char *path) {
+int bkl_param_value(bk_library *lib, const bk_param_info *pi, const bk_json *v, float *out, const char *path) {
     switch (bk_json_type_of(v)) {
     case BK_JSON_NUMBER: {
         double x = bk_json_number(v, 0.0);
         if (x < pi->min || x > pi->max)
-            warn(lib, path, "%g is outside %s's range %g .. %g (clamped)", x, pi->id, pi->min, pi->max);
+            bkl_warn(lib, path, "%g is outside %s's range %g .. %g (clamped)", x, pi->id, pi->min, pi->max);
         *out = (float)x;
         return 1;
     }
@@ -152,18 +125,18 @@ static int param_value(bk_library *lib, const bk_param_info *pi, const bk_json *
         return 1;
     case BK_JSON_STRING:
         for (int i = 0; i < pi->num_choices; i++)
-            if (str_eq_ci(pi->choices[i], bk_json_string(v, ""))) { *out = (float)i; return 1; }
+            if (bkl_str_eq_ci(pi->choices[i], bk_json_string(v, ""))) { *out = (float)i; return 1; }
         if (pi->num_choices) {
             char opts[256] = "";
             for (int i = 0; i < pi->num_choices; i++) {
                 strncat(opts, i ? ", " : "", sizeof(opts) - strlen(opts) - 1);
                 strncat(opts, pi->choices[i], sizeof(opts) - strlen(opts) - 1);
             }
-            return fail(lib, path, "'%s' isn't a choice of %s (%s)", bk_json_string(v, ""), pi->id, opts);
+            return bkl_fail(lib, path, "'%s' isn't a choice of %s (%s)", bk_json_string(v, ""), pi->id, opts);
         }
-        return fail(lib, path, "%s takes a number", pi->id);
+        return bkl_fail(lib, path, "%s takes a number", pi->id);
     default:
-        return fail(lib, path, "%s takes a number", pi->id);
+        return bkl_fail(lib, path, "%s takes a number", pi->id);
     }
 }
 
@@ -173,15 +146,15 @@ static float clamp_param(const bk_param_info *pi, float v) {
     return v < pi->min ? pi->min : v > pi->max ? pi->max : v;
 }
 
-static int param_index(bk_library *lib, const bk_unit_class *cls, const char *id, const char *what, const char *path) {
+int bkl_param_index(bk_library *lib, const bk_unit_class *cls, const char *id, const char *what, const char *path) {
     int i = bk_param_find(cls, id);
-    if (i < 0) fail(lib, path, "%s has no param '%s'", what, id);
+    if (i < 0) bkl_fail(lib, path, "%s has no param '%s'", what, id);
     return i;
 }
 
 /* ── The cache ────────────────────────────────────────────────────── */
 
-static entry_t *cached(bk_library *lib, const char *name) {
+entry_t *bkl_cached(bk_library *lib, const char *name) {
     for (int i = 0; i < lib->ncache; i++)
         if (strcmp(lib->cache[i].name, name) == 0) return &lib->cache[i];
     return NULL;
@@ -261,23 +234,23 @@ static const bk_unit_class *with_defaults(bk_library *lib, entry_t *e, const bk_
     const bk_json *params = bk_json_get(item, "params");
     const char *display = bk_json_string(bk_json_get(item, "name"), NULL);
     if (!params && !display) return inner;
-    if (params && bk_json_type_of(params) != BK_JSON_OBJECT) return fail(lib, path, "'params' must be an object"), NULL;
+    if (params && bk_json_type_of(params) != BK_JSON_OBJECT) return bkl_fail(lib, path, "'params' must be an object"), NULL;
     wrap_t *w = (wrap_t *)calloc(1, sizeof(*w));
     int n = bk_json_size(params);
-    if (!w) return fail(lib, path, "out of memory"), NULL;
+    if (!w) return bkl_fail(lib, path, "out of memory"), NULL;
     w->params = (bk_param_info *)malloc((size_t)(inner->num_params ? inner->num_params : 1) * sizeof(bk_param_info));
     w->idx = (int *)malloc((size_t)(n ? n : 1) * sizeof(int));
     w->val = (float *)malloc((size_t)(n ? n : 1) * sizeof(float));
-    w->id = dup_str(name);
-    w->name = dup_str(display ? display : inner->name);
-    if (!w->params || !w->idx || !w->val || !w->id || !w->name) { w_free(&w->cls); return fail(lib, path, "out of memory"), NULL; }
+    w->id = bkl_dup_str(name);
+    w->name = bkl_dup_str(display ? display : inner->name);
+    if (!w->params || !w->idx || !w->val || !w->id || !w->name) { w_free(&w->cls); return bkl_fail(lib, path, "out of memory"), NULL; }
     if (inner->num_params) memcpy(w->params, inner->params, (size_t)inner->num_params * sizeof(bk_param_info));
     char p2[320];
     snprintf(p2, sizeof(p2), "%s.params", path);
     for (int i = 0; i < n; i++) {
-        int k = param_index(lib, inner, bk_json_key(params, i), inner->id, p2);
+        int k = bkl_param_index(lib, inner, bk_json_key(params, i), inner->id, p2);
         float v;
-        if (k < 0 || !param_value(lib, &inner->params[k], bk_json_at(params, i), &v, p2)) { w_free(&w->cls); return NULL; }
+        if (k < 0 || !bkl_param_value(lib, &inner->params[k], bk_json_at(params, i), &v, p2)) { w_free(&w->cls); return NULL; }
         w->idx[w->n] = k;
         w->val[w->n++] = v;
         w->params[k].def = clamp_param(&inner->params[k], v);
@@ -289,23 +262,21 @@ static const bk_unit_class *with_defaults(bk_library *lib, entry_t *e, const bk_
     w->cls.params = w->params;
     w->cls.init = w_init;
     if (inner->memory_size) w->cls.memory_size = w_memory;
-    if (!own(e, &w->cls, w_free)) return fail(lib, path, "out of memory"), NULL;
+    if (!own(e, &w->cls, w_free)) return bkl_fail(lib, path, "out of memory"), NULL;
     return &w->cls;
 }
 
 /* ── Resolving names ──────────────────────────────────────────────── */
 
-static const bk_unit_class *item_class(bk_library *lib, const char *name);
-
 /* A unit by name: an item of the library, a built-in unit, or the
  * resolver's. */
 static const bk_unit_class *unit_ref(bk_library *lib, const bk_json *ref, const char *path) {
     const char *name = bk_json_string(ref, NULL);
-    if (!name) return fail(lib, path, "expected the name of a unit or item"), NULL;
-    if (bk_library_item(lib, name)) return item_class(lib, name);
+    if (!name) return bkl_fail(lib, path, "expected the name of a unit or item"), NULL;
+    if (bk_library_item(lib, name)) return bkl_item_class(lib, name);
     const bk_unit_class *c = bk_unit_find(name);
     if (!c && lib->res.unit) c = lib->res.unit(lib->res.user, name);
-    if (!c) fail(lib, path, "no unit or item named '%s'", name);
+    if (!c) bkl_fail(lib, path, "no unit or item named '%s'", name);
     return c;
 }
 
@@ -318,7 +289,7 @@ static const char *const k_poly_keys[] = { "kind", "voice", "voices", "name", "p
 
 static const bk_unit_class *build_unit(bk_library *lib, entry_t *e, const bk_json *item, const char *name,
                                        const char *path) {
-    check_keys(lib, item, path, k_unit_keys);
+    bkl_check_keys(lib, item, path, k_unit_keys);
     char p2[320];
     snprintf(p2, sizeof(p2), "%s.unit", path);
     const bk_unit_class *inner = unit_ref(lib, bk_json_get(item, "unit"), p2);
@@ -347,35 +318,35 @@ static const bk_unit_class *preset(bk_library *lib, entry_t *e, const char *p, c
         for (int r = 0; r < BK_SFX_NUM_RECIPES; r++)
             if (strcmp(p + 4, bk_sfx_recipe_name((bk_sfx_recipe)r)) == 0) { c = bk_sfx_recipe_build((bk_sfx_recipe)r); f = free_recipe; }
     }
-    if (!c) return fail(lib, path, "no preset '%s'", p), NULL;
-    if (!own(e, c, f)) return fail(lib, path, "out of memory"), NULL;
+    if (!c) return bkl_fail(lib, path, "no preset '%s'", p), NULL;
+    if (!own(e, c, f)) return bkl_fail(lib, path, "out of memory"), NULL;
     return c;
 }
 
 static const bk_unit_class *build_preset(bk_library *lib, entry_t *e, const bk_json *item, const char *name,
                                          const char *path) {
-    check_keys(lib, item, path, k_preset_keys);
+    bkl_check_keys(lib, item, path, k_preset_keys);
     const char *p = bk_json_string(bk_json_get(item, "preset"), NULL);
-    if (!p) return fail(lib, path, "'preset' must name one"), NULL;
+    if (!p) return bkl_fail(lib, path, "'preset' must name one"), NULL;
     const bk_unit_class *c = preset(lib, e, p, path);
     return c ? with_defaults(lib, e, c, item, name, path) : NULL;
 }
 
 static const bk_unit_class *build_sampler(bk_library *lib, entry_t *e, const bk_json *item, const char *name,
                                           const char *path) {
-    check_keys(lib, item, path, k_sampler_keys);
+    bkl_check_keys(lib, item, path, k_sampler_keys);
     const char *sname = bk_json_string(bk_json_get(item, "sample"), NULL);
-    if (!sname) return fail(lib, path, "'sample' must name one"), NULL;
+    if (!sname) return bkl_fail(lib, path, "'sample' must name one"), NULL;
     const bk_sample *smp = lib->res.sample ? lib->res.sample(lib->res.user, sname) : NULL;
-    if (!smp) return fail(lib, path, "sample '%s' not found", sname), NULL;
+    if (!smp) return bkl_fail(lib, path, "sample '%s' not found", sname), NULL;
     const char *display = bk_json_string(bk_json_get(item, "name"), name);
     const bk_unit_class *c = bk_sampler_build(smp, name, display);
-    if (!c) return fail(lib, path, "sample '%s' can't be played", sname), NULL;
-    if (!own(e, c, free_sampler)) return fail(lib, path, "out of memory"), NULL;
+    if (!c) return bkl_fail(lib, path, "sample '%s' can't be played", sname), NULL;
+    if (!own(e, c, free_sampler)) return bkl_fail(lib, path, "out of memory"), NULL;
     const bk_json *params = bk_json_get(item, "params");
     if (!params) return c;
     bk_json *shim = bk_json_object();
-    if (!shim) return fail(lib, path, "out of memory"), NULL;
+    if (!shim) return bkl_fail(lib, path, "out of memory"), NULL;
     bk_json_set(shim, "params", bk_json_clone(params));
     const bk_unit_class *w = with_defaults(lib, e, c, shim, name, path);
     bk_json_free(shim);
@@ -384,22 +355,22 @@ static const bk_unit_class *build_sampler(bk_library *lib, entry_t *e, const bk_
 
 static const bk_unit_class *build_poly(bk_library *lib, entry_t *e, const bk_json *item, const char *name,
                                        const char *path) {
-    check_keys(lib, item, path, k_poly_keys);
+    bkl_check_keys(lib, item, path, k_poly_keys);
     char p2[320];
     snprintf(p2, sizeof(p2), "%s.voice", path);
     const bk_unit_class *voice = unit_ref(lib, bk_json_get(item, "voice"), p2);
     if (!voice) return NULL;
     double n;
-    if (!num_field(lib, item, "voices", 8.0, &n, path)) return NULL;
-    if (n < 1 || n > BK_POLY_MAX_VOICES) return fail(lib, path, "'voices' must be 1 .. %d", BK_POLY_MAX_VOICES), NULL;
+    if (!bkl_num_field(lib, item, "voices", 8.0, &n, path)) return NULL;
+    if (n < 1 || n > BK_POLY_MAX_VOICES) return bkl_fail(lib, path, "'voices' must be 1 .. %d", BK_POLY_MAX_VOICES), NULL;
     const char *display = bk_json_string(bk_json_get(item, "name"), name);
     const bk_unit_class *c = bk_poly_build(voice, (int)n, name, display);
-    if (!c) return fail(lib, path, "'%s' can't be played polyphonically (it needs notes)", voice->id), NULL;
-    if (!own(e, c, free_poly)) return fail(lib, path, "out of memory"), NULL;
+    if (!c) return bkl_fail(lib, path, "'%s' can't be played polyphonically (it needs notes)", voice->id), NULL;
+    if (!own(e, c, free_poly)) return bkl_fail(lib, path, "out of memory"), NULL;
     const bk_json *params = bk_json_get(item, "params");
     if (!params) return c;
     bk_json *shim = bk_json_object();
-    if (!shim) return fail(lib, path, "out of memory"), NULL;
+    if (!shim) return bkl_fail(lib, path, "out of memory"), NULL;
     bk_json_set(shim, "params", bk_json_clone(params));
     const bk_unit_class *w = with_defaults(lib, e, c, shim, name, path);
     bk_json_free(shim);
@@ -424,10 +395,10 @@ typedef struct {
 static int port_ref(bk_library *lib, const patch_ctx *pc, const char *ref, int output, int *node, int *port,
                     const char *path) {
     const char *dot = ref ? strchr(ref, '.') : NULL;
-    if (!dot) return fail(lib, path, "'%s' should be \"node.port\"", ref ? ref : "");
+    if (!dot) return bkl_fail(lib, path, "'%s' should be \"node.port\"", ref ? ref : "");
     char nm[96];
     size_t n = (size_t)(dot - ref);
-    if (n >= sizeof(nm)) return fail(lib, path, "name too long in '%s'", ref);
+    if (n >= sizeof(nm)) return bkl_fail(lib, path, "name too long in '%s'", ref);
     memcpy(nm, ref, n);
     nm[n] = 0;
     const char *pid = dot + 1;
@@ -440,10 +411,10 @@ static int port_ref(bk_library *lib, const patch_ctx *pc, const char *ref, int o
             if (!id) id = bk_json_string(bk_json_get(p, "id"), "");
             if (strcmp(id, pid) == 0) { *node = BK_PATCH_IO; *port = i; return 1; }
         }
-        return fail(lib, path, "the patch has no %s '%s'", output ? "input" : "output", pid);
+        return bkl_fail(lib, path, "the patch has no %s '%s'", output ? "input" : "output", pid);
     }
     int k = bk_json_find(pc->nodes, nm);
-    if (k < 0) return fail(lib, path, "no node '%s'", nm);
+    if (k < 0) return bkl_fail(lib, path, "no node '%s'", nm);
     const bk_unit_class *c = pc->cls[k];
     int count = output ? c->num_outputs : c->num_inputs;
     for (int i = 0; i < count; i++) {
@@ -453,22 +424,22 @@ static int port_ref(bk_library *lib, const patch_ctx *pc, const char *ref, int o
     char *end;
     long i = strtol(pid, &end, 10);
     if (*pid && !*end && i >= 0 && i < count) { *node = k; *port = (int)i; return 1; }
-    return fail(lib, path, "node '%s' (%s) has no %s '%s'", nm, c->id, output ? "output" : "input", pid);
+    return bkl_fail(lib, path, "node '%s' (%s) has no %s '%s'", nm, c->id, output ? "output" : "input", pid);
 }
 
 /* "node.param" → node index and param index. */
 static int param_ref(bk_library *lib, const patch_ctx *pc, const char *ref, int *node, int *param, const char *path) {
     const char *dot = ref ? strchr(ref, '.') : NULL;
-    if (!dot) return fail(lib, path, "'%s' should be \"node.param\"", ref ? ref : "");
+    if (!dot) return bkl_fail(lib, path, "'%s' should be \"node.param\"", ref ? ref : "");
     char nm[96];
     size_t n = (size_t)(dot - ref);
-    if (n >= sizeof(nm)) return fail(lib, path, "name too long in '%s'", ref);
+    if (n >= sizeof(nm)) return bkl_fail(lib, path, "name too long in '%s'", ref);
     memcpy(nm, ref, n);
     nm[n] = 0;
     int k = bk_json_find(pc->nodes, nm);
-    if (k < 0) return fail(lib, path, "no node '%s'", nm);
+    if (k < 0) return bkl_fail(lib, path, "no node '%s'", nm);
     int i = bk_param_find(pc->cls[k], dot + 1);
-    if (i < 0) return fail(lib, path, "node '%s' (%s) has no param '%s'", nm, pc->cls[k]->id, dot + 1);
+    if (i < 0) return bkl_fail(lib, path, "node '%s' (%s) has no param '%s'", nm, pc->cls[k]->id, dot + 1);
     *node = k;
     *param = i;
     return 1;
@@ -483,7 +454,7 @@ static int port_kind(const char *s, bk_port_kind *out) {
 }
 
 static int patch_ports(bk_library *lib, bk_patch_builder *b, const bk_json *list, int output, const char *path) {
-    if (list && bk_json_type_of(list) != BK_JSON_ARRAY) return fail(lib, path, "must be a list");
+    if (list && bk_json_type_of(list) != BK_JSON_ARRAY) return bkl_fail(lib, path, "must be a list");
     for (int i = 0; i < bk_json_size(list); i++) {
         const bk_json *p = bk_json_at(list, i);
         char p2[320];
@@ -494,51 +465,51 @@ static int patch_ports(bk_library *lib, bk_patch_builder *b, const bk_json *list
             r = output ? bk_patch_add_output(b, id, id) : bk_patch_add_input(b, id, id);
         } else {
             static const char *const keys[] = { "id", "name", "kind", "min", "max", "unit", "description", NULL };
-            check_keys(lib, p, p2, keys);
+            bkl_check_keys(lib, p, p2, keys);
             bk_port_info info;
             memset(&info, 0, sizeof(info));
             info.id = bk_json_string(bk_json_get(p, "id"), NULL);
-            if (!info.id) return fail(lib, p2, "a port needs an 'id'");
+            if (!info.id) return bkl_fail(lib, p2, "a port needs an 'id'");
             info.name = bk_json_string(bk_json_get(p, "name"), info.id);
             info.unit = bk_json_string(bk_json_get(p, "unit"), "");
             info.description = bk_json_string(bk_json_get(p, "description"), "");
             if (!port_kind(bk_json_string(bk_json_get(p, "kind"), NULL), &info.kind))
-                return fail(lib, p2, "'kind' must be audio, control or key");
+                return bkl_fail(lib, p2, "'kind' must be audio, control or key");
             double lo, hi;
             int bipolar_default = info.kind != BK_PORT_CONTROL;
-            if (!num_field(lib, p, "min", bipolar_default ? -1.0 : 0.0, &lo, p2) ||
-                !num_field(lib, p, "max", 1.0, &hi, p2))
+            if (!bkl_num_field(lib, p, "min", bipolar_default ? -1.0 : 0.0, &lo, p2) ||
+                !bkl_num_field(lib, p, "max", 1.0, &hi, p2))
                 return 0;
             info.min = (float)lo;
             info.max = (float)hi;
             r = bk_patch_add_port(b, output, &info);
         }
-        if (r < 0) return fail(lib, p2, "%s", bk_patch_error(b));
+        if (r < 0) return bkl_fail(lib, p2, "%s", bk_patch_error(b));
     }
     return 1;
 }
 
 static const bk_unit_class *build_patch(bk_library *lib, entry_t *e, const bk_json *item, const char *name,
                                         const char *path) {
-    check_keys(lib, item, path, k_patch_keys);
+    bkl_check_keys(lib, item, path, k_patch_keys);
     patch_ctx pc;
     memset(&pc, 0, sizeof(pc));
     pc.nodes = bk_json_get(item, "nodes");
     pc.inputs = bk_json_get(item, "inputs");
     pc.outputs = bk_json_get(item, "outputs");
     char p2[320], p3[400];
-    if (bk_json_type_of(pc.nodes) != BK_JSON_OBJECT) return fail(lib, path, "'nodes' must be an object"), NULL;
-    if (bk_json_size(pc.nodes) > 256) return fail(lib, path, "too many nodes"), NULL;
+    if (bk_json_type_of(pc.nodes) != BK_JSON_OBJECT) return bkl_fail(lib, path, "'nodes' must be an object"), NULL;
+    if (bk_json_size(pc.nodes) > 256) return bkl_fail(lib, path, "too many nodes"), NULL;
     /* resolve node classes first (may build other items) */
     for (int k = 0; k < bk_json_size(pc.nodes); k++) {
         const bk_json *nd = bk_json_at(pc.nodes, k);
         snprintf(p2, sizeof(p2), "%s.nodes.%s", path, bk_json_key(pc.nodes, k));
-        if (!valid_name(bk_json_key(pc.nodes, k)) || strcmp(bk_json_key(pc.nodes, k), "patch") == 0)
-            return fail(lib, p2, "node names are letters, digits, '_' and '-' (and not \"patch\")"), NULL;
+        if (!bkl_valid_name(bk_json_key(pc.nodes, k)) || strcmp(bk_json_key(pc.nodes, k), "patch") == 0)
+            return bkl_fail(lib, p2, "node names are letters, digits, '_' and '-' (and not \"patch\")"), NULL;
         if (bk_json_type_of(nd) == BK_JSON_STRING) {
             pc.cls[k] = unit_ref(lib, nd, p2);
         } else {
-            check_keys(lib, nd, p2, k_node_keys);
+            bkl_check_keys(lib, nd, p2, k_node_keys);
             snprintf(p3, sizeof(p3), "%s.unit", p2);
             pc.cls[k] = unit_ref(lib, bk_json_get(nd, "unit"), p3);
         }
@@ -546,8 +517,8 @@ static const bk_unit_class *build_patch(bk_library *lib, entry_t *e, const bk_js
     }
     const char *display = bk_json_string(bk_json_get(item, "name"), name);
     bk_patch_builder *b = bk_patch_builder_new(name, display);
-    if (!b) return fail(lib, path, "out of memory"), NULL;
-#define PFAIL(p, ...) do { fail(lib, p, __VA_ARGS__); bk_patch_builder_free(b); return NULL; } while (0)
+    if (!b) return bkl_fail(lib, path, "out of memory"), NULL;
+#define PFAIL(p, ...) do { bkl_fail(lib, p, __VA_ARGS__); bk_patch_builder_free(b); return NULL; } while (0)
     const char *cat = bk_json_string(bk_json_get(item, "category"), NULL);
     const char *desc = bk_json_string(bk_json_get(item, "description"), NULL);
     if (cat || desc) bk_patch_describe(b, cat ? cat : "patch", desc ? desc : "");
@@ -560,9 +531,9 @@ static const bk_unit_class *build_patch(bk_library *lib, entry_t *e, const bk_js
         const bk_json *params = bk_json_get(nd, "params");
         snprintf(p3, sizeof(p3), "%s.params", p2);
         for (int i = 0; i < bk_json_size(params); i++) {
-            int pi = param_index(lib, pc.cls[k], bk_json_key(params, i), pc.cls[k]->id, p3);
+            int pi = bkl_param_index(lib, pc.cls[k], bk_json_key(params, i), pc.cls[k]->id, p3);
             float v;
-            if (pi < 0 || !param_value(lib, &pc.cls[k]->params[pi], bk_json_at(params, i), &v, p3)) {
+            if (pi < 0 || !bkl_param_value(lib, &pc.cls[k]->params[pi], bk_json_at(params, i), &v, p3)) {
                 bk_patch_builder_free(b);
                 return NULL;
             }
@@ -573,13 +544,13 @@ static const bk_unit_class *build_patch(bk_library *lib, entry_t *e, const bk_js
         const bk_json *z = bk_json_get(nd, "zone");
         if (z) {
             snprintf(p3, sizeof(p3), "%s.zone", p2);
-            check_keys(lib, z, p3, k_zone_keys);
+            bkl_check_keys(lib, z, p3, k_zone_keys);
             bk_note_zone zone = BK_NOTE_ZONE_ALL;
             double v[9];
             const float defs[9] = { zone.key_lo, zone.key_hi, zone.vel_lo, zone.vel_hi, zone.key_fade, zone.vel_fade,
                                     zone.transpose, zone.detune, zone.delay };
             for (int i = 0; i < 9; i++)
-                if (!num_field(lib, z, k_zone_keys[i], defs[i], &v[i], p3)) { bk_patch_builder_free(b); return NULL; }
+                if (!bkl_num_field(lib, z, k_zone_keys[i], defs[i], &v[i], p3)) { bk_patch_builder_free(b); return NULL; }
             zone = (bk_note_zone){ (float)v[0], (float)v[1], (float)v[2], (float)v[3], (float)v[4], (float)v[5],
                                    (float)v[6], (float)v[7], (float)v[8] };
             if (bk_patch_note_zone(b, k, &zone) != BK_OK) PFAIL(p3, "%s", bk_patch_error(b));
@@ -607,7 +578,7 @@ static const bk_unit_class *build_patch(bk_library *lib, entry_t *e, const bk_js
         const bk_json *m = bk_json_at(mods, i);
         snprintf(p2, sizeof(p2), "%s.mods.%d", path, i);
         int sn, so, dn, dp;
-        if (bk_json_size(m) != 3 || !is_number(bk_json_at(m, 2)))
+        if (bk_json_size(m) != 3 || !bkl_is_number(bk_json_at(m, 2)))
             PFAIL(p2, "a modulation is [\"from.port\", \"node.param\", depth]");
         if (!port_ref(lib, &pc, bk_json_string(bk_json_at(m, 0), NULL), 1, &sn, &so, p2) ||
             !param_ref(lib, &pc, bk_json_string(bk_json_at(m, 1), NULL), &dn, &dp, p2)) {
@@ -622,7 +593,7 @@ static const bk_unit_class *build_patch(bk_library *lib, entry_t *e, const bk_js
         const bk_json *x = bk_json_at(exposed, i);
         static const char *const keys[] = { "id", "name", "param", "also", NULL };
         snprintf(p2, sizeof(p2), "%s.params.%d", path, i);
-        check_keys(lib, x, p2, keys);
+        bkl_check_keys(lib, x, p2, keys);
         const char *id = bk_json_string(bk_json_get(x, "id"), NULL);
         int n, p;
         if (!id) PFAIL(p2, "an exposed param needs an 'id'");
@@ -633,7 +604,7 @@ static const bk_unit_class *build_patch(bk_library *lib, entry_t *e, const bk_js
         for (int j = 0; j < bk_json_size(also); j++) {
             const bk_json *a = bk_json_at(also, j);
             snprintf(p3, sizeof(p3), "%s.also.%d", p2, j);
-            if (bk_json_size(a) != 3 || !is_number(bk_json_at(a, 1)) || !is_number(bk_json_at(a, 2)))
+            if (bk_json_size(a) != 3 || !bkl_is_number(bk_json_at(a, 1)) || !bkl_is_number(bk_json_at(a, 2)))
                 PFAIL(p3, "an also is [\"node.param\", from, to]");
             if (!param_ref(lib, &pc, bk_json_string(bk_json_at(a, 0), NULL), &n, &p, p3)) { bk_patch_builder_free(b); return NULL; }
             if (bk_patch_expose_also(b, ex, n, p, (float)bk_json_number(bk_json_at(a, 1), 0),
@@ -644,11 +615,11 @@ static const bk_unit_class *build_patch(bk_library *lib, entry_t *e, const bk_js
 #undef PFAIL
     const bk_unit_class *c = bk_patch_build(b);
     if (!c) {
-        fail(lib, path, "%s", bk_patch_error(b));
+        bkl_fail(lib, path, "%s", bk_patch_error(b));
         bk_patch_builder_free(b);
         return NULL;
     }
-    if (!own(e, c, free_patch)) return fail(lib, path, "out of memory"), NULL;
+    if (!own(e, c, free_patch)) return bkl_fail(lib, path, "out of memory"), NULL;
     return c;
 }
 
@@ -660,7 +631,7 @@ static const char *const k_strip_keys[] = { "source", "input", "bus", "to", "par
 static const char *const k_insert_keys[] = { "unit", "params", "expose", "key", "key_pre", NULL };
 static const char *const k_controls[BK_MIXER_NUM_CONTROLS] = { "trim", "polarity", "pan", "level", "mute", "solo" };
 
-static int strip_of(const entry_t *e, const char *name) {
+int bkl_strip_of(const entry_t *e, const char *name) {
     for (int i = 0; i < e->nstrips; i++)
         if (strcmp(e->strips[i], name) == 0) return i;
     return -1;
@@ -675,24 +646,24 @@ static int name_strip(entry_t *e, int index, const char *name) {
         e->nstrips = index + 1;
     }
     free(e->strips[index]);
-    e->strips[index] = dup_str(name);
+    e->strips[index] = bkl_dup_str(name);
     return e->strips[index] != NULL;
 }
 
 static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_json *item, const char *name,
                                         const char *path) {
-    check_keys(lib, item, path, k_mixer_keys);
+    bkl_check_keys(lib, item, path, k_mixer_keys);
     const bk_json *strips = bk_json_get(item, "strips");
     char p2[320], p3[400], p4[480];
-    if (strips && bk_json_type_of(strips) != BK_JSON_OBJECT) return fail(lib, path, "'strips' must be an object"), NULL;
+    if (strips && bk_json_type_of(strips) != BK_JSON_OBJECT) return bkl_fail(lib, path, "'strips' must be an object"), NULL;
     const int ns = bk_json_size(strips);
     /* sources first: they may build other items */
     const bk_unit_class *src[256] = { NULL };
-    if (ns > 256) return fail(lib, path, "too many strips"), NULL;
+    if (ns > 256) return bkl_fail(lib, path, "too many strips"), NULL;
     for (int i = 0; i < ns; i++) {
         const bk_json *st = bk_json_at(strips, i);
         snprintf(p2, sizeof(p2), "%s.strips.%s", path, bk_json_key(strips, i));
-        check_keys(lib, st, p2, k_strip_keys);
+        bkl_check_keys(lib, st, p2, k_strip_keys);
         if (bk_json_get(st, "source")) {
             snprintf(p3, sizeof(p3), "%s.source", p2);
             if (!(src[i] = unit_ref(lib, bk_json_get(st, "source"), p3))) return NULL;
@@ -705,8 +676,8 @@ static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_js
     }
     const char *display = bk_json_string(bk_json_get(item, "name"), name);
     bk_mixer_builder *b = bk_mixer_builder_new(name, display);
-    if (!b) return fail(lib, path, "out of memory"), NULL;
-#define MFAIL(p, ...) do { fail(lib, p, __VA_ARGS__); bk_mixer_builder_free(b); return NULL; } while (0)
+    if (!b) return bkl_fail(lib, path, "out of memory"), NULL;
+#define MFAIL(p, ...) do { bkl_fail(lib, p, __VA_ARGS__); bk_mixer_builder_free(b); return NULL; } while (0)
     int index[256];
     for (int i = 0; i < ns; i++) index[i] = strcmp(bk_json_key(strips, i), "master") == 0 ? BK_MIXER_MASTER : -1;
     if (!name_strip(e, 0, "master")) MFAIL(path, "out of memory");
@@ -717,7 +688,7 @@ static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_js
             const bk_json *st = bk_json_at(strips, i);
             if (index[i] >= 0 || bk_json_get(st, "source") || bk_json_get(st, "input")) continue;
             const char *to = bk_json_string(bk_json_get(st, "to"), "master");
-            int parent = strip_of(e, to);
+            int parent = bkl_strip_of(e, to);
             if (parent < 0) continue;
             snprintf(p2, sizeof(p2), "%s.strips.%s", path, bk_json_key(strips, i));
             index[i] = bk_mixer_add_bus(b, bk_json_key(strips, i), parent);
@@ -731,13 +702,13 @@ static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_js
         if (index[i] >= 0) continue;
         snprintf(p2, sizeof(p2), "%s.strips.%s", path, bk_json_key(strips, i));
         const char *to = bk_json_string(bk_json_get(st, "to"), "master");
-        int parent = strip_of(e, to);
+        int parent = bkl_strip_of(e, to);
         if (parent < 0) MFAIL(p2, "'to': no bus '%s'%s", to, src[i] || bk_json_get(st, "input") ? "" : " (or the buses feed each other)");
         if (src[i]) {
             index[i] = bk_mixer_add_source(b, bk_json_key(strips, i), src[i], parent);
         } else {
             double ch;
-            if (!num_field(lib, st, "input", 2.0, &ch, p2)) { bk_mixer_builder_free(b); return NULL; }
+            if (!bkl_num_field(lib, st, "input", 2.0, &ch, p2)) { bk_mixer_builder_free(b); return NULL; }
             index[i] = bk_mixer_add_input(b, bk_json_key(strips, i), (int)ch, parent);
         }
         if (index[i] < 0) MFAIL(p2, "%s", bk_mixer_error(b));
@@ -760,16 +731,16 @@ static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_js
         if (params && !src[i]) MFAIL(p2, "'params' are for a source's unit");
         snprintf(p3, sizeof(p3), "%s.params", p2);
         for (int j = 0; j < bk_json_size(params); j++) {
-            int pi = param_index(lib, src[i], bk_json_key(params, j), src[i]->id, p3);
+            int pi = bkl_param_index(lib, src[i], bk_json_key(params, j), src[i]->id, p3);
             float v;
-            if (pi < 0 || !param_value(lib, &src[i]->params[pi], bk_json_at(params, j), &v, p3)) { bk_mixer_builder_free(b); return NULL; }
+            if (pi < 0 || !bkl_param_value(lib, &src[i]->params[pi], bk_json_at(params, j), &v, p3)) { bk_mixer_builder_free(b); return NULL; }
             if (bk_mixer_source_set(b, index[i], pi, v) != BK_OK) MFAIL(p3, "%s", bk_mixer_error(b));
         }
         const bk_json *expose = bk_json_get(st, "expose");
         if (expose && !src[i]) MFAIL(p2, "'expose' is for a source's unit");
         snprintf(p3, sizeof(p3), "%s.expose", p2);
         for (int j = 0; j < bk_json_size(expose); j++) {
-            int pi = param_index(lib, src[i], bk_json_string(bk_json_at(expose, j), ""), src[i]->id, p3);
+            int pi = bkl_param_index(lib, src[i], bk_json_string(bk_json_at(expose, j), ""), src[i]->id, p3);
             if (pi < 0) { bk_mixer_builder_free(b); return NULL; }
             if (bk_mixer_expose_source(b, index[i], pi) != BK_OK) MFAIL(p3, "%s", bk_mixer_error(b));
         }
@@ -777,7 +748,7 @@ static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_js
         for (int j = 0; j < bk_json_size(ins); j++) {
             const bk_json *in = bk_json_at(ins, j);
             snprintf(p3, sizeof(p3), "%s.inserts.%s", p2, bk_json_key(ins, j));
-            check_keys(lib, in, p3, k_insert_keys);
+            bkl_check_keys(lib, in, p3, k_insert_keys);
             const bk_unit_class *ic = unit_ref(lib, bk_json_get(in, "unit"), p3);
             if (!ic) { bk_mixer_builder_free(b); return NULL; }
             int h = bk_mixer_insert(b, index[i], ic, bk_json_key(ins, j));
@@ -785,24 +756,24 @@ static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_js
             const bk_json *ip = bk_json_get(in, "params");
             snprintf(p4, sizeof(p4), "%s.params", p3);
             for (int q = 0; q < bk_json_size(ip); q++) {
-                int pi = param_index(lib, ic, bk_json_key(ip, q), ic->id, p4);
+                int pi = bkl_param_index(lib, ic, bk_json_key(ip, q), ic->id, p4);
                 float v;
-                if (pi < 0 || !param_value(lib, &ic->params[pi], bk_json_at(ip, q), &v, p4)) { bk_mixer_builder_free(b); return NULL; }
+                if (pi < 0 || !bkl_param_value(lib, &ic->params[pi], bk_json_at(ip, q), &v, p4)) { bk_mixer_builder_free(b); return NULL; }
                 if (bk_mixer_insert_set(b, h, pi, v) != BK_OK) MFAIL(p4, "%s", bk_mixer_error(b));
             }
             const bk_json *ix = bk_json_get(in, "expose");
             snprintf(p4, sizeof(p4), "%s.expose", p3);
             for (int q = 0; q < bk_json_size(ix); q++) {
-                int pi = param_index(lib, ic, bk_json_string(bk_json_at(ix, q), ""), ic->id, p4);
+                int pi = bkl_param_index(lib, ic, bk_json_string(bk_json_at(ix, q), ""), ic->id, p4);
                 if (pi < 0) { bk_mixer_builder_free(b); return NULL; }
                 if (bk_mixer_expose_insert(b, h, pi) != BK_OK) MFAIL(p4, "%s", bk_mixer_error(b));
             }
             const bk_json *key = bk_json_get(in, "key");
             if (key) {
-                int ks = strip_of(e, bk_json_string(key, ""));
+                int ks = bkl_strip_of(e, bk_json_string(key, ""));
                 if (ks < 0) MFAIL(p3, "'key': no strip '%s'", bk_json_string(key, ""));
                 int pre;
-                if (!bool_field(lib, in, "key_pre", 0, &pre, p3)) { bk_mixer_builder_free(b); return NULL; }
+                if (!bkl_bool_field(lib, in, "key_pre", 0, &pre, p3)) { bk_mixer_builder_free(b); return NULL; }
                 if (nkeyed >= 256) MFAIL(p3, "too many sidechains");
                 keyed_insert[nkeyed] = h;
                 keyed_strip[nkeyed] = ks;
@@ -815,14 +786,14 @@ static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_js
         for (int j = 0; j < bk_json_size(sends); j++) {
             const bk_json *sd = bk_json_at(sends, j);
             snprintf(p3, sizeof(p3), "%s.strips.%s.sends.%s", path, bk_json_key(strips, i), bk_json_key(sends, j));
-            int bus = strip_of(e, bk_json_key(sends, j));
+            int bus = bkl_strip_of(e, bk_json_key(sends, j));
             if (bus < 0) MFAIL(p3, "no bus '%s'", bk_json_key(sends, j));
             double level = bk_json_number(sd, NAN);
             int pre = 0;
             if (bk_json_type_of(sd) == BK_JSON_OBJECT) {
                 static const char *const keys[] = { "level", "pre", NULL };
-                check_keys(lib, sd, p3, keys);
-                if (!num_field(lib, sd, "level", 0.0, &level, p3) || !bool_field(lib, sd, "pre", 0, &pre, p3)) {
+                bkl_check_keys(lib, sd, p3, keys);
+                if (!bkl_num_field(lib, sd, "level", 0.0, &level, p3) || !bkl_bool_field(lib, sd, "pre", 0, &pre, p3)) {
                     bk_mixer_builder_free(b);
                     return NULL;
                 }
@@ -837,11 +808,11 @@ static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_js
 #undef MFAIL
     const bk_unit_class *c = bk_mixer_build(b);
     if (!c) {
-        fail(lib, path, "%s", bk_mixer_error(b));
+        bkl_fail(lib, path, "%s", bk_mixer_error(b));
         bk_mixer_builder_free(b);
         return NULL;
     }
-    if (!own(e, c, free_mixer)) return fail(lib, path, "out of memory"), NULL;
+    if (!own(e, c, free_mixer)) return bkl_fail(lib, path, "out of memory"), NULL;
     return c;
 }
 
@@ -854,45 +825,45 @@ static const char *const k_effect_keys[] = { "voice", "recipe", "key", "level", 
 
 static const bk_unit_class *build_sfx(bk_library *lib, entry_t *e, const bk_json *item, const char *name,
                                       const char *path) {
-    check_keys(lib, item, path, k_sfx_keys);
+    bkl_check_keys(lib, item, path, k_sfx_keys);
     const bk_json *fx = bk_json_get(item, "effects");
     char p2[320], p3[400];
     double voices;
-    if (!num_field(lib, item, "voices", 24.0, &voices, path)) return NULL;
-    if (voices < 1 || voices > BK_SFX_MAX_VOICES) return fail(lib, path, "'voices' must be 1 .. %d", BK_SFX_MAX_VOICES), NULL;
+    if (!bkl_num_field(lib, item, "voices", 24.0, &voices, path)) return NULL;
+    if (voices < 1 || voices > BK_SFX_MAX_VOICES) return bkl_fail(lib, path, "'voices' must be 1 .. %d", BK_SFX_MAX_VOICES), NULL;
     const char *display = bk_json_string(bk_json_get(item, "name"), name);
     bk_sfx_builder *b = bk_sfx_builder_new(name, display, (int)voices);
-    if (!b) return fail(lib, path, "out of memory"), NULL;
+    if (!b) return bkl_fail(lib, path, "out of memory"), NULL;
     for (int i = 0; i < bk_json_size(fx); i++) {
         const bk_json *d = bk_json_at(fx, i);
         snprintf(p2, sizeof(p2), "%s.effects.%s", path, bk_json_key(fx, i));
-        check_keys(lib, d, p2, k_effect_keys);
+        bkl_check_keys(lib, d, p2, k_effect_keys);
         bk_sfx_def def = BK_SFX_DEF_DEFAULT;
         const char *recipe = bk_json_string(bk_json_get(d, "recipe"), NULL);
         if (recipe) {
             int r = 0;
             while (r < BK_SFX_NUM_RECIPES && strcmp(recipe, bk_sfx_recipe_name((bk_sfx_recipe)r)) != 0) r++;
-            if (r == BK_SFX_NUM_RECIPES) { fail(lib, p2, "no recipe '%s'", recipe); bk_sfx_builder_free(b); return NULL; }
+            if (r == BK_SFX_NUM_RECIPES) { bkl_fail(lib, p2, "no recipe '%s'", recipe); bk_sfx_builder_free(b); return NULL; }
             const bk_unit_class *v = bk_sfx_recipe_build((bk_sfx_recipe)r);
-            if (!v || !own(e, v, free_recipe)) { fail(lib, p2, "out of memory"); bk_sfx_builder_free(b); return NULL; }
+            if (!v || !own(e, v, free_recipe)) { bkl_fail(lib, p2, "out of memory"); bk_sfx_builder_free(b); return NULL; }
             def = bk_sfx_recipe_def((bk_sfx_recipe)r, v);
         }
         if (bk_json_get(d, "voice")) {
             snprintf(p3, sizeof(p3), "%s.voice", p2);
             if (!(def.voice = unit_ref(lib, bk_json_get(d, "voice"), p3))) { bk_sfx_builder_free(b); return NULL; }
         }
-        if (!def.voice) { fail(lib, p2, "an effect needs a 'voice' or a 'recipe'"); bk_sfx_builder_free(b); return NULL; }
+        if (!def.voice) { bkl_fail(lib, p2, "an effect needs a 'voice' or a 'recipe'"); bk_sfx_builder_free(b); return NULL; }
         double key, level, inst, cool, prio, ps, ls, len, tail;
         int spatial, musical;
-        if (!num_field(lib, d, "key", def.key, &key, p2) || !num_field(lib, d, "level", def.level, &level, p2) ||
-            !num_field(lib, d, "max_instances", def.max_instances, &inst, p2) ||
-            !num_field(lib, d, "cooldown", def.cooldown, &cool, p2) ||
-            !num_field(lib, d, "priority", def.priority, &prio, p2) ||
-            !num_field(lib, d, "pitch_spread", def.pitch_spread, &ps, p2) ||
-            !num_field(lib, d, "level_spread", def.level_spread, &ls, p2) ||
-            !num_field(lib, d, "length", def.length, &len, p2) || !num_field(lib, d, "tail", def.tail, &tail, p2) ||
-            !bool_field(lib, d, "spatial", def.spatial, &spatial, p2) ||
-            !bool_field(lib, d, "musical", def.musical, &musical, p2)) {
+        if (!bkl_num_field(lib, d, "key", def.key, &key, p2) || !bkl_num_field(lib, d, "level", def.level, &level, p2) ||
+            !bkl_num_field(lib, d, "max_instances", def.max_instances, &inst, p2) ||
+            !bkl_num_field(lib, d, "cooldown", def.cooldown, &cool, p2) ||
+            !bkl_num_field(lib, d, "priority", def.priority, &prio, p2) ||
+            !bkl_num_field(lib, d, "pitch_spread", def.pitch_spread, &ps, p2) ||
+            !bkl_num_field(lib, d, "level_spread", def.level_spread, &ls, p2) ||
+            !bkl_num_field(lib, d, "length", def.length, &len, p2) || !bkl_num_field(lib, d, "tail", def.tail, &tail, p2) ||
+            !bkl_bool_field(lib, d, "spatial", def.spatial, &spatial, p2) ||
+            !bkl_bool_field(lib, d, "musical", def.musical, &musical, p2)) {
             bk_sfx_builder_free(b);
             return NULL;
         }
@@ -900,37 +871,37 @@ static const bk_unit_class *build_sfx(bk_library *lib, entry_t *e, const bk_json
         def.priority = (int)prio; def.pitch_spread = (float)ps; def.level_spread = (float)ls; def.length = (float)len;
         def.tail = (float)tail; def.spatial = spatial; def.musical = musical;
         if (bk_sfx_add(b, bk_json_key(fx, i), &def) < 0) {
-            fail(lib, p2, "%s", bk_sfx_error(b));
+            bkl_fail(lib, p2, "%s", bk_sfx_error(b));
             bk_sfx_builder_free(b);
             return NULL;
         }
     }
     const bk_unit_class *c = bk_sfx_build(b);
     if (!c) {
-        fail(lib, path, "%s", bk_sfx_error(b));
+        bkl_fail(lib, path, "%s", bk_sfx_error(b));
         bk_sfx_builder_free(b);
         return NULL;
     }
-    if (!own(e, c, free_sfx)) return fail(lib, path, "out of memory"), NULL;
+    if (!own(e, c, free_sfx)) return bkl_fail(lib, path, "out of memory"), NULL;
     return c;
 }
 
 /* ── Items to classes ─────────────────────────────────────────────── */
 
-static const char *kind_of(const bk_json *item) { return bk_json_string(bk_json_get(item, "kind"), ""); }
+const char *bkl_kind_of(const bk_json *item) { return bk_json_string(bk_json_get(item, "kind"), ""); }
 
-static const bk_unit_class *item_class(bk_library *lib, const char *name) {
-    entry_t *hit = cached(lib, name);
+const bk_unit_class *bkl_item_class(bk_library *lib, const char *name) {
+    entry_t *hit = bkl_cached(lib, name);
     if (hit) return hit->cls;
     const bk_json *item = bk_library_item(lib, name);
     char path[256];
     snprintf(path, sizeof(path), "items.%s", name);
-    if (!item) return fail(lib, "items", "no item '%s'", name), NULL;
-    if (!valid_name(name)) return fail(lib, path, "item names are letters, digits, '_' and '-'"), NULL;
+    if (!item) return bkl_fail(lib, "items", "no item '%s'", name), NULL;
+    if (!bkl_valid_name(name)) return bkl_fail(lib, path, "item names are letters, digits, '_' and '-'"), NULL;
     for (int i = 0; i < lib->depth; i++)
-        if (strcmp(lib->building[i], name) == 0) return fail(lib, path, "uses itself (through '%s')", lib->building[lib->depth - 1]), NULL;
-    if (lib->depth >= 64) return fail(lib, path, "items nest too deeply"), NULL;
-    const char *kind = kind_of(item);
+        if (strcmp(lib->building[i], name) == 0) return bkl_fail(lib, path, "uses itself (through '%s')", lib->building[lib->depth - 1]), NULL;
+    if (lib->depth >= 64) return bkl_fail(lib, path, "items nest too deeply"), NULL;
+    const char *kind = bkl_kind_of(item);
     typedef const bk_unit_class *(*builder)(bk_library *, entry_t *, const bk_json *, const char *, const char *);
     builder f = NULL;
     if (strcmp(kind, "unit") == 0) f = build_unit;
@@ -940,10 +911,10 @@ static const bk_unit_class *item_class(bk_library *lib, const char *name) {
     else if (strcmp(kind, "poly") == 0) f = build_poly;
     else if (strcmp(kind, "mixer") == 0) f = build_mixer;
     else if (strcmp(kind, "sfx") == 0) f = build_sfx;
-    else if (strcmp(kind, "sequence") == 0 || strcmp(kind, "engine") == 0)
-        return fail(lib, path, "a %s isn't a unit", kind), NULL;
+    else if (strcmp(kind, "sequence") == 0 || strcmp(kind, "engine") == 0 || strcmp(kind, "score") == 0)
+        return bkl_fail(lib, path, "a %s isn't a unit", kind), NULL;
     else
-        return fail(lib, path, "unknown kind '%s'", kind), NULL;
+        return bkl_fail(lib, path, "unknown kind '%s'", kind), NULL;
     entry_t e;
     memset(&e, 0, sizeof(e));
     lib->building[lib->depth++] = (char *)name;
@@ -951,16 +922,16 @@ static const bk_unit_class *item_class(bk_library *lib, const char *name) {
     lib->depth--;
     if (!c) { entry_free(&e); return NULL; }
     e.cls = c;
-    e.name = dup_str(name);
-    if (!e.name) { entry_free(&e); return fail(lib, path, "out of memory"), NULL; }
-    return add_entry(lib, &e) ? c : (fail(lib, path, "out of memory"), NULL);
+    e.name = bkl_dup_str(name);
+    if (!e.name) { entry_free(&e); return bkl_fail(lib, path, "out of memory"), NULL; }
+    return add_entry(lib, &e) ? c : (bkl_fail(lib, path, "out of memory"), NULL);
 }
 
 const bk_unit_class *bk_library_class(bk_library *lib, const char *name) {
     if (!lib || !name) return NULL;
     lib->error[0] = 0;
     lib->depth = 0;
-    return item_class(lib, name);
+    return bkl_item_class(lib, name);
 }
 
 /* ── Sequences ────────────────────────────────────────────────────── */
@@ -968,20 +939,20 @@ const bk_unit_class *bk_library_class(bk_library *lib, const char *name) {
 static const char *const k_seq_keys[] = { "kind", "length", "mixer", "notes", "lanes", "harmony", NULL };
 
 /* Event target by name (a strip of `mix`) or number. */
-static int target_of(bk_library *lib, const bk_json *v, const entry_t *mix, const char *path, int *out) {
+int bkl_target_of(bk_library *lib, const bk_json *v, const entry_t *mix, const char *path, int *out) {
     if (!v) { *out = 0; return 1; }
-    if (is_number(v)) { *out = (int)bk_json_number(v, 0); return 1; }
+    if (bkl_is_number(v)) { *out = (int)bk_json_number(v, 0); return 1; }
     const char *s = bk_json_string(v, NULL);
-    if (!s) return fail(lib, path, "a target is a strip name or a number");
-    if (!mix) return fail(lib, path, "target '%s' needs the sequence's \"mixer\"", s);
-    int i = strip_of(mix, s);
-    if (i < 0) return fail(lib, path, "no strip '%s'", s);
+    if (!s) return bkl_fail(lib, path, "a target is a strip name or a number");
+    if (!mix) return bkl_fail(lib, path, "target '%s' needs the sequence's \"mixer\"", s);
+    int i = bkl_strip_of(mix, s);
+    if (i < 0) return bkl_fail(lib, path, "no strip '%s'", s);
     *out = i;
     return 1;
 }
 
-static int pitch_class(const bk_json *v, int *out) {
-    if (is_number(v)) { *out = (((int)bk_json_number(v, 0) % 12) + 12) % 12; return 1; }
+int bkl_pitch_class(const bk_json *v, int *out) {
+    if (bkl_is_number(v)) { *out = (((int)bk_json_number(v, 0) % 12) + 12) % 12; return 1; }
     const char *s = bk_json_string(v, NULL);
     static const char letters[] = "CDEFGAB";
     static const int base[] = { 0, 2, 4, 5, 7, 9, 11 };
@@ -998,75 +969,91 @@ static int pitch_class(const bk_json *v, int *out) {
     return 1;
 }
 
-static int scale_of(const bk_json *v, int *out) {
-    if (is_number(v)) { *out = (int)bk_json_number(v, 0); return *out >= 0 && *out < BK_SCALE_COUNT; }
+int bkl_scale_of(const bk_json *v, int *out) {
+    if (bkl_is_number(v)) { *out = (int)bk_json_number(v, 0); return *out >= 0 && *out < BK_SCALE_COUNT; }
     const char *s = bk_json_string(v, NULL);
     for (int i = 0; s && i < BK_SCALE_COUNT; i++)
-        if (str_eq_ci(s, bk_scale_name((bk_scale)i))) { *out = i; return 1; }
+        if (bkl_str_eq_ci(s, bk_scale_name((bk_scale)i))) { *out = i; return 1; }
     return 0;
+}
+
+int bkl_mixer_of(bk_library *lib, const bk_json *item, const char *path, const char **mixer,
+                 const entry_t **mix) {
+    char p2[320];
+    *mixer = bk_json_string(bk_json_get(item, "mixer"), NULL);
+    *mix = NULL;
+    if (!*mixer) return 1;
+    snprintf(p2, sizeof(p2), "%s.mixer", path);
+    const bk_json *m = bk_library_item(lib, *mixer);
+    if (!m || strcmp(bkl_kind_of(m), "mixer") != 0) return bkl_fail(lib, p2, "no mixer item '%s'", *mixer);
+    if (!bkl_item_class(lib, *mixer)) return 0;
+    *mix = bkl_cached(lib, *mixer);
+    return 1;
+}
+
+int bkl_lane(bk_library *lib, bk_sequence *s, const bk_json *obj, const char *mixer, const entry_t *mix,
+             const char *path) {
+    int target, param;
+    if (!bkl_target_of(lib, bk_json_get(obj, "target"), mix, path, &target)) return -1;
+    const bk_json *pv = bk_json_get(obj, "param");
+    if (bkl_is_number(pv)) {
+        param = (int)bk_json_number(pv, 0);
+    } else {
+        const char *pid = bk_json_string(pv, NULL);
+        if (!pid) return bkl_fail(lib, path, "'param' is a param id or index") - 1;
+        if (!mix) return bkl_fail(lib, path, "param '%s' needs a \"mixer\"", pid) - 1;
+        const bk_unit_class *mc = bkl_item_class(lib, mixer);
+        const bk_unit_class *tc = target == 0 ? mc : bk_mixer_source_class(mc, target);
+        if (!tc) return bkl_fail(lib, path, "strip %d has no unit to automate", target) - 1;
+        if ((param = bkl_param_index(lib, tc, pid, target == 0 ? mixer : tc->id, path)) < 0) return -1;
+    }
+    int lane = bk_sequence_lane(s, target, param);
+    if (lane < 0) return bkl_fail(lib, path, "too many lanes") - 1;
+    return lane;
 }
 
 static int sequence_into(bk_library *lib, bk_sequence *s, const bk_json *item, const char *path) {
     char p2[320], p3[400];
     const entry_t *mix = NULL;
-    const char *mixer = bk_json_string(bk_json_get(item, "mixer"), NULL);
-    if (mixer) {
-        snprintf(p2, sizeof(p2), "%s.mixer", path);
-        const bk_json *m = bk_library_item(lib, mixer);
-        if (!m || strcmp(kind_of(m), "mixer") != 0) return fail(lib, p2, "no mixer item '%s'", mixer);
-        if (!item_class(lib, mixer)) return 0;
-        mix = cached(lib, mixer);
-    }
+    const char *mixer = NULL;
+    if (!bkl_mixer_of(lib, item, path, &mixer, &mix)) return 0;
     const bk_json *notes = bk_json_get(item, "notes");
     for (int i = 0; i < bk_json_size(notes); i++) {
         const bk_json *n = bk_json_at(notes, i);
         snprintf(p2, sizeof(p2), "%s.notes.%d", path, i);
         int sz = bk_json_size(n), target;
-        if (bk_json_type_of(n) != BK_JSON_ARRAY || sz < 4 || sz > 5 || !is_number(bk_json_at(n, 0)) ||
-            !is_number(bk_json_at(n, 1)) || !is_number(bk_json_at(n, 2)) || !is_number(bk_json_at(n, 3)))
-            return fail(lib, p2, "a note is [start, length, key, velocity, target]");
-        if (!target_of(lib, bk_json_at(n, 4), mix, p2, &target)) return 0;
+        if (bk_json_type_of(n) != BK_JSON_ARRAY || sz < 4 || sz > 5 || !bkl_is_number(bk_json_at(n, 0)) ||
+            !bkl_is_number(bk_json_at(n, 1)) || !bkl_is_number(bk_json_at(n, 2)) || !bkl_is_number(bk_json_at(n, 3)))
+            return bkl_fail(lib, p2, "a note is [start, length, key, velocity, target]");
+        if (!bkl_target_of(lib, bk_json_at(n, 4), mix, p2, &target)) return 0;
         bk_status st = bk_sequence_add_note(s, bk_json_number(bk_json_at(n, 0), 0), bk_json_number(bk_json_at(n, 1), 0),
                                             (float)bk_json_number(bk_json_at(n, 2), 0),
                                             (float)bk_json_number(bk_json_at(n, 3), 0), target);
-        if (st != BK_OK) return fail(lib, p2, "not a valid note");
+        if (st != BK_OK) return bkl_fail(lib, p2, "not a valid note");
     }
     const bk_json *lanes = bk_json_get(item, "lanes");
     for (int i = 0; i < bk_json_size(lanes); i++) {
         const bk_json *l = bk_json_at(lanes, i);
         static const char *const keys[] = { "target", "param", "points", NULL };
         snprintf(p2, sizeof(p2), "%s.lanes.%d", path, i);
-        check_keys(lib, l, p2, keys);
-        int target, param;
-        if (!target_of(lib, bk_json_get(l, "target"), mix, p2, &target)) return 0;
-        const bk_json *pv = bk_json_get(l, "param");
-        if (is_number(pv)) {
-            param = (int)bk_json_number(pv, 0);
-        } else {
-            const char *pid = bk_json_string(pv, NULL);
-            if (!pid) return fail(lib, p2, "'param' is a param id or index");
-            if (!mix) return fail(lib, p2, "param '%s' needs the sequence's \"mixer\"", pid);
-            const bk_unit_class *tc = target == 0 ? item_class(lib, mixer) : bk_mixer_source_class(item_class(lib, mixer), target);
-            if (!tc) return fail(lib, p2, "strip %d has no unit to automate", target);
-            if ((param = param_index(lib, tc, pid, target == 0 ? mixer : tc->id, p2)) < 0) return 0;
-        }
-        int lane = bk_sequence_lane(s, target, param);
-        if (lane < 0) return fail(lib, p2, "too many lanes");
+        bkl_check_keys(lib, l, p2, keys);
+        int lane = bkl_lane(lib, s, l, mixer, mix, p2);
+        if (lane < 0) return 0;
         const bk_json *pts = bk_json_get(l, "points");
         for (int j = 0; j < bk_json_size(pts); j++) {
             const bk_json *p = bk_json_at(pts, j);
             snprintf(p3, sizeof(p3), "%s.points.%d", p2, j);
             int sz = bk_json_size(p);
-            if (sz < 2 || sz > 3 || !is_number(bk_json_at(p, 0)) || !is_number(bk_json_at(p, 1)))
-                return fail(lib, p3, "a point is [beat, value, \"step\" | \"linear\" | \"smooth\"]");
+            if (sz < 2 || sz > 3 || !bkl_is_number(bk_json_at(p, 0)) || !bkl_is_number(bk_json_at(p, 1)))
+                return bkl_fail(lib, p3, "a point is [beat, value, \"step\" | \"linear\" | \"smooth\"]");
             const char *cv = bk_json_string(bk_json_at(p, 2), "linear");
             bk_seq_curve curve = strcmp(cv, "step") == 0 ? BK_SEQ_STEP : strcmp(cv, "smooth") == 0 ? BK_SEQ_SMOOTH
                                  : BK_SEQ_LINEAR;
             if (strcmp(cv, "step") && strcmp(cv, "smooth") && strcmp(cv, "linear"))
-                return fail(lib, p3, "curve '%s': step, linear or smooth", cv);
+                return bkl_fail(lib, p3, "curve '%s': step, linear or smooth", cv);
             if (bk_sequence_add_point(s, lane, bk_json_number(bk_json_at(p, 0), 0),
                                       (float)bk_json_number(bk_json_at(p, 1), 0), curve) != BK_OK)
-                return fail(lib, p3, "not a valid point");
+                return bkl_fail(lib, p3, "not a valid point");
         }
     }
     const bk_json *harm = bk_json_get(item, "harmony");
@@ -1074,37 +1061,38 @@ static int sequence_into(bk_library *lib, bk_sequence *s, const bk_json *item, c
         const bk_json *h = bk_json_at(harm, i);
         static const char *const keys[] = { "beat", "key", "scale", "chord", NULL };
         snprintf(p2, sizeof(p2), "%s.harmony.%d", path, i);
-        check_keys(lib, h, p2, keys);
+        bkl_check_keys(lib, h, p2, keys);
         bk_harmony hm;
         memset(&hm, 0, sizeof(hm));
         double beat;
-        if (!num_field(lib, h, "beat", 0.0, &beat, p2)) return 0;
-        if (bk_json_get(h, "key") && !pitch_class(bk_json_get(h, "key"), &hm.key))
-            return fail(lib, p2, "'key' is a note name (\"F#\") or 0 .. 11");
-        if (bk_json_get(h, "scale") && !scale_of(bk_json_get(h, "scale"), &hm.scale))
-            return fail(lib, p2, "no scale '%s'", bk_json_string(bk_json_get(h, "scale"), "?"));
+        if (!bkl_num_field(lib, h, "beat", 0.0, &beat, p2)) return 0;
+        if (bk_json_get(h, "key") && !bkl_pitch_class(bk_json_get(h, "key"), &hm.key))
+            return bkl_fail(lib, p2, "'key' is a note name (\"F#\") or 0 .. 11");
+        if (bk_json_get(h, "scale") && !bkl_scale_of(bk_json_get(h, "scale"), &hm.scale))
+            return bkl_fail(lib, p2, "no scale '%s'", bk_json_string(bk_json_get(h, "scale"), "?"));
         const bk_json *ch = bk_json_get(h, "chord");
         for (int j = 0; j < bk_json_size(ch) && j < BK_HARMONY_MAX_CHORD; j++) {
-            if (!is_number(bk_json_at(ch, j))) return fail(lib, p2, "'chord' is a list of notes");
+            if (!bkl_is_number(bk_json_at(ch, j))) return bkl_fail(lib, p2, "'chord' is a list of notes");
             hm.chord[hm.chord_size++] = (int)bk_json_number(bk_json_at(ch, j), 0);
         }
-        if (bk_sequence_add_harmony(s, beat, &hm) != BK_OK) return fail(lib, p2, "not a valid harmony marker");
+        if (bk_sequence_add_harmony(s, beat, &hm) != BK_OK) return bkl_fail(lib, p2, "not a valid harmony marker");
     }
     return 1;
 }
 
-static bk_sequence *sequence_of(bk_library *lib, const char *name) {
+bk_sequence *bkl_sequence_of(bk_library *lib, const char *name) {
     const bk_json *item = bk_library_item(lib, name);
     char path[256];
     snprintf(path, sizeof(path), "items.%s", name);
-    if (!item) return fail(lib, "items", "no item '%s'", name), NULL;
-    if (strcmp(kind_of(item), "sequence") != 0) return fail(lib, path, "not a sequence"), NULL;
-    check_keys(lib, item, path, k_seq_keys);
+    if (!item) return bkl_fail(lib, "items", "no item '%s'", name), NULL;
+    if (strcmp(bkl_kind_of(item), "score") == 0) return bkl_compose(lib, name, 0);
+    if (strcmp(bkl_kind_of(item), "sequence") != 0) return bkl_fail(lib, path, "not a sequence or score"), NULL;
+    bkl_check_keys(lib, item, path, k_seq_keys);
     double len;
-    if (!num_field(lib, item, "length", 16.0, &len, path)) return NULL;
-    if (!(len > 0.0)) return fail(lib, path, "'length' must be > 0"), NULL;
+    if (!bkl_num_field(lib, item, "length", 16.0, &len, path)) return NULL;
+    if (!(len > 0.0)) return bkl_fail(lib, path, "'length' must be > 0"), NULL;
     bk_sequence *s = bk_sequence_new(len);
-    if (!s) return fail(lib, path, "out of memory"), NULL;
+    if (!s) return bkl_fail(lib, path, "out of memory"), NULL;
     if (!sequence_into(lib, s, item, path)) { bk_sequence_free(s); return NULL; }
     return s;
 }
@@ -1113,14 +1101,14 @@ bk_sequence *bk_library_sequence(bk_library *lib, const char *name) {
     if (!lib || !name) return NULL;
     lib->error[0] = 0;
     lib->depth = 0;
-    return sequence_of(lib, name);
+    return bkl_sequence_of(lib, name);
 }
 
 /* ── Engines ──────────────────────────────────────────────────────── */
 
 static const char *const k_engine_keys[] = { "kind", "root", "tempo", "signature", "players", "macros", "harmony",
                                              "play", NULL };
-static const char *const k_player_keys[] = { "sequence", "loop", "origin", NULL };
+static const char *const k_player_keys[] = { "sequence", "score", "loop", "origin", NULL };
 static const char *const k_map_keys[] = { "param", "strip", "density", "from", "to", "lo", "hi", "shape", NULL };
 
 bk_engine *bk_library_engine(bk_library *lib, const char *name, float sample_rate) {
@@ -1130,44 +1118,48 @@ bk_engine *bk_library_engine(bk_library *lib, const char *name, float sample_rat
     const bk_json *item = bk_library_item(lib, name);
     char path[256], p2[320], p3[400];
     snprintf(path, sizeof(path), "items.%s", name);
-    if (!item) return fail(lib, "items", "no item '%s'", name), NULL;
-    if (strcmp(kind_of(item), "engine") != 0) return fail(lib, path, "not an engine"), NULL;
-    check_keys(lib, item, path, k_engine_keys);
+    if (!item) return bkl_fail(lib, "items", "no item '%s'", name), NULL;
+    if (strcmp(bkl_kind_of(item), "engine") != 0) return bkl_fail(lib, path, "not an engine"), NULL;
+    bkl_check_keys(lib, item, path, k_engine_keys);
     const char *root = bk_json_string(bk_json_get(item, "root"), NULL);
     snprintf(p2, sizeof(p2), "%s.root", path);
-    if (!root) return fail(lib, p2, "an engine needs a 'root' item"), NULL;
-    const bk_unit_class *rc = item_class(lib, root);
+    if (!root) return bkl_fail(lib, p2, "an engine needs a 'root' item"), NULL;
+    const bk_unit_class *rc = bkl_item_class(lib, root);
     if (!rc) return NULL;
-    const entry_t *mix = strcmp(kind_of(bk_library_item(lib, root)), "mixer") == 0 ? cached(lib, root) : NULL;
+    const entry_t *mix = strcmp(bkl_kind_of(bk_library_item(lib, root)), "mixer") == 0 ? bkl_cached(lib, root) : NULL;
     double tempo;
-    if (!num_field(lib, item, "tempo", 120.0, &tempo, path)) return NULL;
-    if (!(tempo > 0.0)) return fail(lib, path, "'tempo' must be > 0"), NULL;
+    if (!bkl_num_field(lib, item, "tempo", 120.0, &tempo, path)) return NULL;
+    if (!(tempo > 0.0)) return bkl_fail(lib, path, "'tempo' must be > 0"), NULL;
     const bk_json *sig = bk_json_get(item, "signature");
-    if (sig && (bk_json_size(sig) != 2 || !is_number(bk_json_at(sig, 0)) || !is_number(bk_json_at(sig, 1))))
-        return fail(lib, path, "'signature' is [beats per bar, beat unit]"), NULL;
+    if (sig && (bk_json_size(sig) != 2 || !bkl_is_number(bk_json_at(sig, 0)) || !bkl_is_number(bk_json_at(sig, 1))))
+        return bkl_fail(lib, path, "'signature' is [beats per bar, beat unit]"), NULL;
     const bk_json *players = bk_json_get(item, "players"), *macros = bk_json_get(item, "macros");
-    if (bk_json_size(players) > BK_ENGINE_MAX_PLAYERS) return fail(lib, path, "too many players"), NULL;
-    if (bk_json_size(macros) > BK_ENGINE_MAX_MACROS) return fail(lib, path, "too many macros"), NULL;
+    if (bk_json_size(players) > BK_ENGINE_MAX_PLAYERS) return bkl_fail(lib, path, "too many players"), NULL;
+    if (bk_json_size(macros) > BK_ENGINE_MAX_MACROS) return bkl_fail(lib, path, "too many macros"), NULL;
     /* build every sequence before making the engine, so errors leave nothing behind */
     bk_sequence *start[BK_ENGINE_MAX_PLAYERS] = { NULL };
     for (int i = 0; i < bk_json_size(players); i++) {
         const bk_json *p = bk_json_at(players, i);
         snprintf(p2, sizeof(p2), "%s.players.%s", path, bk_json_key(players, i));
-        check_keys(lib, p, p2, k_player_keys);
+        bkl_check_keys(lib, p, p2, k_player_keys);
         const char *sq = bk_json_string(bk_json_get(p, "sequence"), NULL);
-        if (sq && !(start[i] = sequence_of(lib, sq))) {
+        if (sq && bk_json_get(p, "score")) {
+            for (int j = 0; j < i; j++) bk_sequence_free(start[j]);
+            return bkl_fail(lib, p2, "a player starts with a \"sequence\" or a \"score\", not both"), NULL;
+        }
+        if (sq && !(start[i] = bkl_sequence_of(lib, sq))) {
             char inner[512];
             snprintf(inner, sizeof(inner), "%s", lib->error);
             for (int j = 0; j < i; j++) bk_sequence_free(start[j]);
-            return fail(lib, p2, "%s", inner), NULL;
+            return bkl_fail(lib, p2, "%s", inner), NULL;
         }
     }
     bk_engine *e = bk_engine_new(rc, sample_rate);
     if (!e) {
         for (int j = 0; j < BK_ENGINE_MAX_PLAYERS; j++) bk_sequence_free(start[j]);
-        return fail(lib, path, "can't make an engine (out of memory?)"), NULL;
+        return bkl_fail(lib, path, "can't make an engine (out of memory?)"), NULL;
     }
-#define EFAIL(p, ...) do { fail(lib, p, __VA_ARGS__); goto bad; } while (0)
+#define EFAIL(p, ...) do { bkl_fail(lib, p, __VA_ARGS__); goto bad; } while (0)
     bk_engine_tempo(e, tempo, BK_NOW);
     if (sig) bk_engine_time_signature(e, (int)bk_json_number(bk_json_at(sig, 0), 4), (int)bk_json_number(bk_json_at(sig, 1), 4));
     for (int i = 0; i < bk_json_size(players); i++) {
@@ -1176,10 +1168,18 @@ bk_engine *bk_library_engine(bk_library *lib, const char *name, float sample_rat
         int pl = bk_engine_add_player(e), loop;
         double origin;
         if (pl != i) EFAIL(p2, "can't add a player");
-        if (!bool_field(lib, p, "loop", 1, &loop, p2) || !num_field(lib, p, "origin", 0.0, &origin, p2)) goto bad;
+        if (!bkl_bool_field(lib, p, "loop", 1, &loop, p2) || !bkl_num_field(lib, p, "origin", 0.0, &origin, p2)) goto bad;
         if (!loop) bk_engine_player_loop(e, pl, 0);
         if (origin != 0.0) bk_engine_player_origin(e, pl, origin);
         if (start[i]) { bk_engine_queue(e, pl, start[i], BK_NOW); start[i] = NULL; }
+    }
+    bkl_follow_clear(lib, e);   /* a new engine where an old one was */
+    for (int i = 0; i < bk_json_size(players); i++) {
+        const bk_json *sc = bk_json_get(bk_json_at(players, i), "score");
+        if (!sc) continue;
+        snprintf(p2, sizeof(p2), "%s.players.%s.score", path, bk_json_key(players, i));
+        if (!bk_json_string(sc, NULL)) EFAIL(p2, "'score' names a score item");
+        if (!bk_library_play_score(lib, e, i, bk_json_string(sc, ""), BK_NOW)) goto bad;
     }
     const bk_json *hp = bk_json_get(item, "harmony");
     if (hp) {
@@ -1191,20 +1191,20 @@ bk_engine *bk_library_engine(bk_library *lib, const char *name, float sample_rat
         const bk_json *m = bk_json_at(macros, i);
         static const char *const keys[] = { "value", "maps", NULL };
         snprintf(p2, sizeof(p2), "%s.macros.%s", path, bk_json_key(macros, i));
-        check_keys(lib, m, p2, keys);
+        bkl_check_keys(lib, m, p2, keys);
         double v0;
-        if (!num_field(lib, m, "value", 0.0, &v0, p2)) goto bad;
+        if (!bkl_num_field(lib, m, "value", 0.0, &v0, p2)) goto bad;
         if (bk_engine_add_macro(e, (float)v0) != i) EFAIL(p2, "can't add a macro");
         const bk_json *maps = bk_json_get(m, "maps");
         for (int j = 0; j < bk_json_size(maps); j++) {
             const bk_json *mp = bk_json_at(maps, j);
             snprintf(p3, sizeof(p3), "%s.maps.%d", p2, j);
-            check_keys(lib, mp, p3, k_map_keys);
+            bkl_check_keys(lib, mp, p3, k_map_keys);
             bk_macro_map map;
             memset(&map, 0, sizeof(map));
             double from, to, lo, hi;
-            if (!num_field(lib, mp, "from", 0.0, &from, p3) || !num_field(lib, mp, "to", 1.0, &to, p3) ||
-                !num_field(lib, mp, "lo", 0.0, &lo, p3) || !num_field(lib, mp, "hi", 1.0, &hi, p3))
+            if (!bkl_num_field(lib, mp, "from", 0.0, &from, p3) || !bkl_num_field(lib, mp, "to", 1.0, &to, p3) ||
+                !bkl_num_field(lib, mp, "lo", 0.0, &lo, p3) || !bkl_num_field(lib, mp, "hi", 1.0, &hi, p3))
                 goto bad;
             map.from = (float)from; map.to = (float)to; map.lo = (float)lo; map.hi = (float)hi;
             const char *shape = bk_json_string(bk_json_get(mp, "shape"), "linear");
@@ -1219,27 +1219,28 @@ bk_engine *bk_library_engine(bk_library *lib, const char *name, float sample_rat
                 if (map.target < 0) EFAIL(p3, "'density': no player '%s'", bk_json_string(dens, "?"));
                 const bk_json *st = bk_json_get(mp, "strip");
                 if (!st) map.param = -1;
-                else if (!target_of(lib, st, mix, p3, &map.param)) goto bad;
+                else if (!bkl_target_of(lib, st, mix, p3, &map.param)) goto bad;
             } else {
                 map.kind = BK_MACRO_PARAM;
                 const bk_json *st = bk_json_get(mp, "strip");
                 const char *pid = bk_json_string(bk_json_get(mp, "param"), NULL);
                 if (!pid) EFAIL(p3, "a map needs a 'param' (or a 'density')");
-                if (!target_of(lib, st, mix, p3, &map.target)) goto bad;
+                if (!bkl_target_of(lib, st, mix, p3, &map.target)) goto bad;
                 const bk_unit_class *tc = map.target == 0 ? rc : mix ? bk_mixer_source_class(rc, map.target) : NULL;
                 if (!tc) EFAIL(p3, "strip %d has no unit to control", map.target);
-                if ((map.param = param_index(lib, tc, pid, map.target == 0 ? root : tc->id, p3)) < 0) goto bad;
+                if ((map.param = bkl_param_index(lib, tc, pid, map.target == 0 ? root : tc->id, p3)) < 0) goto bad;
             }
             if (bk_engine_macro_map(e, i, &map) != BK_OK) EFAIL(p3, "not a valid mapping (from <= to, within 0 .. 1)");
         }
     }
     int play;
-    if (!bool_field(lib, item, "play", 0, &play, path)) goto bad;
+    if (!bkl_bool_field(lib, item, "play", 0, &play, path)) goto bad;
     if (play) bk_engine_play(e, 1);
 #undef EFAIL
     return e;
 bad:
     for (int j = 0; j < BK_ENGINE_MAX_PLAYERS; j++) bk_sequence_free(start[j]);
+    bkl_follow_clear(lib, e);
     bk_engine_free(e);
     return NULL;
 }
@@ -1288,6 +1289,7 @@ void bk_library_reset(bk_library *lib) {
     if (!lib) return;
     for (int i = lib->ncache - 1; i >= 0; i--) entry_free(&lib->cache[i]);
     lib->ncache = 0;
+    bkl_follow_clear(lib, NULL);
     free(lib->warnings);
     lib->warnings = NULL;
     lib->nwarn = 0;
@@ -1318,15 +1320,16 @@ int bk_library_check(bk_library *lib, char *report, size_t size) {
     const bk_json *items = bk_json_get(lib->doc, "items");
     int failed = 0;
     for (int i = 0; i < bk_json_size(items); i++) {
-        const char *name = bk_json_key(items, i), *kind = kind_of(bk_json_at(items, i));
+        const char *name = bk_json_key(items, i), *kind = bkl_kind_of(bk_json_at(items, i));
         int ok;
-        if (strcmp(kind, "sequence") == 0) {
+        if (strcmp(kind, "sequence") == 0 || strcmp(kind, "score") == 0) {
             bk_sequence *s = bk_library_sequence(lib, name);
             ok = s != NULL;
             bk_sequence_free(s);
         } else if (strcmp(kind, "engine") == 0) {
             bk_engine *e = bk_library_engine(lib, name, 48000.0f);
             ok = e != NULL;
+            if (e) bkl_follow_clear(lib, e);
             bk_engine_free(e);
         } else {
             ok = bk_library_class(lib, name) != NULL;
@@ -1345,22 +1348,22 @@ int bk_library_check(bk_library *lib, char *report, size_t size) {
 int bk_library_strip(bk_library *lib, const char *mixer, const char *strip) {
     if (!lib || !mixer || !strip) return -1;
     const bk_json *m = bk_library_item(lib, mixer);
-    if (!m || strcmp(kind_of(m), "mixer") != 0 || !bk_library_class(lib, mixer)) return -1;
-    return strip_of(cached(lib, mixer), strip);
+    if (!m || strcmp(bkl_kind_of(m), "mixer") != 0 || !bk_library_class(lib, mixer)) return -1;
+    return bkl_strip_of(bkl_cached(lib, mixer), strip);
 }
 
 int bk_library_player(bk_library *lib, const char *engine, const char *player) {
     const bk_json *e = bk_library_item(lib, engine);
-    return e && strcmp(kind_of(e), "engine") == 0 ? bk_json_find(bk_json_get(e, "players"), player) : -1;
+    return e && strcmp(bkl_kind_of(e), "engine") == 0 ? bk_json_find(bk_json_get(e, "players"), player) : -1;
 }
 
 int bk_library_macro(bk_library *lib, const char *engine, const char *macro) {
     const bk_json *e = bk_library_item(lib, engine);
-    return e && strcmp(kind_of(e), "engine") == 0 ? bk_json_find(bk_json_get(e, "macros"), macro) : -1;
+    return e && strcmp(bkl_kind_of(e), "engine") == 0 ? bk_json_find(bk_json_get(e, "macros"), macro) : -1;
 }
 
 int bk_library_effect(bk_library *lib, const char *sfx, const char *effect) {
     const bk_json *s = bk_library_item(lib, sfx);
-    if (!s || strcmp(kind_of(s), "sfx") != 0) return -1;
+    if (!s || strcmp(bkl_kind_of(s), "sfx") != 0) return -1;
     return bk_sfx_effect(bk_library_class(lib, sfx), effect);
 }

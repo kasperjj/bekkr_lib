@@ -194,6 +194,8 @@ typedef struct bk_music_time {
     float    macro[BK_ENGINE_MAX_MACROS];   /* where each macro is now */
     int      has_harmony;     /* harmony below is valid */
     bk_harmony harmony;       /* key, scale and the chord playing now */
+    int      num_players;
+    uint32_t switches[BK_ENGINE_MAX_PLAYERS];   /* times a queued sequence took over, per player */
 } bk_music_time;
 
 /* Where the music was at the end of the last block. */
