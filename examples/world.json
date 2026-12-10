@@ -1,0 +1,101 @@
+// A small sound world for examples/library.c: an acid bass, a plucked
+// lead, a pad, drums and two sound effects, mixed through a plate
+// reverb, with a "tension" macro that brings the hats in and opens the
+// bass filter. See docs/format.md.
+{
+  "bekkr": 1,
+  "items": {
+    "acid": {
+      "kind": "patch", "name": "Acid Bass", "category": "voice",
+      "description": "A saw through a squelchy ladder filter, with its own envelope sweep.",
+      "nodes": {
+        "osc":    { "unit": "osc", "params": { "waveform": "saw", "glide": 0.03 } },
+        "filter": { "unit": "ladder", "params": { "cutoff": 400, "resonance": 0.65, "drive": 6 } },
+        "env":    { "unit": "env_adsr", "params": { "attack": 0.002, "decay": 0.22, "sustain": 0.2, "release": 0.08 } },
+        "amp":    { "unit": "vca", "params": { "gain": 0 } }
+      },
+      "outputs": ["out"],
+      "wires": [
+        ["osc.out", "filter.in"],
+        ["filter.out", "amp.in"],
+        ["amp.out", "patch.out"]
+      ],
+      "mods": [
+        ["env.env", "amp.gain", 1],
+        ["env.env", "filter.cutoff", 0.35]
+      ],
+      "params": [
+        { "id": "cutoff", "name": "Cutoff", "param": "filter.cutoff" },
+        { "id": "squelch", "name": "Squelch", "param": "filter.resonance", "also": [["filter.drive", 0, 12]] }
+      ],
+      "ui": { "nodes": { "osc": [40, 60], "filter": [200, 60], "env": [200, 180], "amp": [360, 60] } }
+    },
+    "bass": { "kind": "poly", "voice": "acid", "voices": 1, "params": { "poly_mode": "legato" } },
+    "lead": { "kind": "poly", "voice": "plucked_string", "voices": 6, "params": { "decay": 0.8 } },
+    "chords": { "kind": "preset", "preset": "pad", "params": { "attack": 0.6, "release": 1.5 } },
+
+    "effects": { "kind": "sfx", "voices": 12, "effects": {
+      "coin": { "recipe": "coin" },
+      "boom": { "recipe": "explosion", "max_instances": 2 }
+    } },
+
+    "main": { "kind": "mixer", "name": "Main", "strips": {
+      "music":  { "level": 3 },
+      "bass":   { "source": "bass", "to": "music", "level": -8, "expose": ["cutoff"] },
+      "lead":   { "source": "lead", "to": "music", "level": -10, "pan": 0.25, "sends": { "room": -10 } },
+      "chords": { "source": "chords", "to": "music", "level": -12, "sends": { "room": -6 } },
+      "kick":   { "source": "kick", "to": "music", "level": -6 },
+      "hats":   { "source": "hat", "to": "music", "level": -16, "pan": -0.3, "sends": { "room": -14 } },
+      "room":   { "to": "music", "inserts": { "verb": { "unit": "plate", "params": { "decay": 0.6 }, "expose": ["decay"] } } },
+      "sfx":    { "source": "effects", "level": -6, "sends": { "room": -12 } }
+    } },
+
+    "loop": { "kind": "sequence", "length": 16, "mixer": "main",
+      "notes": [
+        [0, 1, 36, 1, "kick"], [4, 1, 36, 1, "kick"], [8, 1, 36, 1, "kick"], [12, 1, 36, 1, "kick"],
+        [2.5, 1, 36, 0.7, "kick"], [10.5, 1, 36, 0.7, "kick"],
+
+        [0.5, 0.25, 72, 0.5, "hats"], [1.5, 0.25, 72, 0.5, "hats"], [2.5, 0.25, 72, 0.5, "hats"], [3.5, 0.25, 72, 0.5, "hats"],
+        [4.5, 0.25, 72, 0.5, "hats"], [5.5, 0.25, 72, 0.5, "hats"], [6.5, 0.25, 72, 0.5, "hats"], [7.5, 0.25, 72, 0.5, "hats"],
+        [8.5, 0.25, 72, 0.5, "hats"], [9.5, 0.25, 72, 0.5, "hats"], [10.5, 0.25, 72, 0.5, "hats"], [11.5, 0.25, 72, 0.5, "hats"],
+        [12.5, 0.25, 72, 0.5, "hats"], [13.5, 0.25, 72, 0.5, "hats"], [14.5, 0.25, 72, 0.5, "hats"], [15.5, 0.25, 72, 0.5, "hats"],
+        [1.75, 0.25, 72, 0.3, "hats"], [5.75, 0.25, 72, 0.3, "hats"], [9.75, 0.25, 72, 0.3, "hats"], [13.75, 0.25, 72, 0.3, "hats"],
+
+        [0, 0.5, 45, 0.9, "bass"], [0.5, 0.25, 45, 0.6, "bass"], [1, 0.5, 57, 0.8, "bass"], [2, 0.5, 45, 0.9, "bass"],
+        [3, 0.5, 48, 0.7, "bass"], [3.5, 0.5, 50, 0.8, "bass"],
+        [4, 0.5, 45, 0.9, "bass"], [4.5, 0.25, 45, 0.6, "bass"], [5, 0.5, 57, 0.8, "bass"], [6, 0.5, 45, 0.9, "bass"],
+        [7, 1, 52, 0.8, "bass"],
+        [8, 0.5, 41, 0.9, "bass"], [8.5, 0.25, 41, 0.6, "bass"], [9, 0.5, 53, 0.8, "bass"], [10, 0.5, 41, 0.9, "bass"],
+        [11, 0.5, 43, 0.7, "bass"], [11.5, 0.5, 45, 0.8, "bass"],
+        [12, 0.5, 40, 0.9, "bass"], [12.5, 0.25, 40, 0.6, "bass"], [13, 0.5, 52, 0.8, "bass"], [14, 0.5, 40, 0.9, "bass"],
+        [15, 1, 44, 0.8, "bass"],
+
+        [0, 7.5, 57, 0.5, "chords"], [0, 7.5, 60, 0.5, "chords"], [0, 7.5, 64, 0.5, "chords"],
+        [8, 3.5, 53, 0.5, "chords"], [8, 3.5, 57, 0.5, "chords"], [8, 3.5, 60, 0.5, "chords"],
+        [12, 3.5, 52, 0.5, "chords"], [12, 3.5, 56, 0.5, "chords"], [12, 3.5, 59, 0.5, "chords"],
+
+        [0, 0.5, 76, 0.7, "lead"], [1.5, 0.5, 72, 0.6, "lead"], [3, 1, 69, 0.7, "lead"],
+        [8, 0.5, 77, 0.7, "lead"], [9.5, 0.5, 72, 0.6, "lead"], [11, 1, 69, 0.7, "lead"],
+        [12, 0.5, 76, 0.7, "lead"], [13, 0.5, 74, 0.6, "lead"], [14, 2, 71, 0.7, "lead"]
+      ],
+      "harmony": [
+        { "beat": 0,  "key": "A", "scale": "minor", "chord": [57, 60, 64] },
+        { "beat": 8,  "key": "A", "scale": "minor", "chord": [53, 57, 60] },
+        { "beat": 12, "key": "A", "scale": "harmonic minor", "chord": [52, 56, 59] }
+      ]
+    },
+
+    "game": { "kind": "engine", "root": "main", "tempo": 112, "play": true,
+      "players": { "music": { "sequence": "loop" } },
+      "harmony": "music",
+      "macros": {
+        "tension": { "value": 0, "maps": [
+          { "density": "music", "strip": "hats", "from": 0, "to": 0.6, "lo": 0, "hi": 1 },
+          { "param": "bass.source.cutoff", "lo": 250, "hi": 1800, "shape": "exp" },
+          { "param": "room.verb.decay", "lo": 0.75, "hi": 0.35 },
+          { "param": "kick.level", "from": 0.3, "to": 1, "lo": -12, "hi": -6 }
+        ] }
+      }
+    }
+  }
+}
