@@ -382,6 +382,32 @@ bringing its layers in and out as danger builds and fades, footsteps, tuned
 coins on the beat, enemy fire placed around the player, and impacts on
 a strip of their own that the music ducks under.
 
+### Saving and loading
+
+A library file is JSON that describes a whole sound world: patches,
+instruments, mixers, sound effects, sequences and engine setups, as
+named items that refer to each other by name (`bekkr/library.h`;
+[docs/format.md](docs/format.md) describes the format). Params and
+ports are named by their ids and values are in real units, so files
+are readable, diff well, and survive units gaining params. A game loads
+the file and asks for what it needs:
+
+```c
+bk_library *lib = bk_library_load(text, len, NULL, &err);
+bk_engine *e = bk_library_engine(lib, "game", 48000.0f);
+int tension = bk_library_macro(lib, "game", "tension");
+bk_engine_macro(e, tension, 1.0f, 12.0, BK_NEXT_BAR);
+```
+
+Tools edit the same document through `bekkr/json.h`, a small JSON
+model that keeps key order, accepts comments and trailing commas when
+reading, and writes numbers exactly. They then rebuild and save. Keys
+bekkr doesn't know are kept, and `"ui"` blocks hold a tool's own data.
+Errors point into the document (`items.acid.wires.2: node 'osc' (osc)
+has no output 'outt'`). A resolver callback supplies samples and the
+host's own units. `examples/library.c` plays `examples/world.json` the
+way a game would.
+
 ### Metering
 
 Meters run on the audio thread and publish a snapshot every 2 ms that

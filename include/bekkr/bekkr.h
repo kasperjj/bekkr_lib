@@ -95,6 +95,8 @@
 #include "bekkr/sequence.h"
 #include "bekkr/markov.h"
 #include "bekkr/motif.h"
+#include "bekkr/json.h"
+#include "bekkr/library.h"
 #include "bekkr/sfx.h"
 #include "bekkr/sfx_recipes.h"
 #include "bekkr/slew.h"
