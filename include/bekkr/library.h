@@ -158,6 +158,33 @@ int bk_library_update(bk_library *lib, bk_engine *e);
 /* The pass playing (or about to) on a following player; 0 otherwise. */
 uint32_t bk_library_score_pass(const bk_library *lib, const bk_engine *e, int player);
 
+/* ── Synths: the menus, for tools ─────────────────────────────────── */
+/* A synth item is a fixed synth architecture described musically (two
+ * oscillators, sub, noise, two filters, envelopes, LFOs, a modulation
+ * matrix, macros, voicing and an effects chain; docs/format.md). It
+ * builds into an ordinary instrument class whose params are its knobs,
+ * named "<section>.<param>": "osc_a.level", "filter1.cutoff",
+ * "mod3.amount", "fx2.mix", "macro1", "voice.unison". Setting one
+ * plays at once; the choices (types, routing, octave, matrix sources
+ * and targets) are build-time. Tools list the choices here. */
+typedef enum bk_synth_slot { BK_SYNTH_OSC = 0, BK_SYNTH_FILTER, BK_SYNTH_FX } bk_synth_slot;
+
+int bk_synth_type_count(bk_synth_slot slot);
+/* Type i's id (as in the file, e.g. "supersaw", "lp24", "delay"),
+ * display name and unit; NULL out of range. */
+const char *bk_synth_type_id(bk_synth_slot slot, int i);
+const char *bk_synth_type_name(bk_synth_slot slot, int i);
+const bk_unit_class *bk_synth_type_unit(bk_synth_slot slot, int i);
+/* The index of type `id`, or -1. */
+int bk_synth_type_find(bk_synth_slot slot, const char *id);
+/* Nonzero if the type's unit param `param` is a knob of that section
+ * (the synth drives the others itself, e.g. an oscillator's frequency). */
+int bk_synth_type_shows(bk_synth_slot slot, int i, const char *param);
+/* Modulation sources: "amp", "env2", "env3", "lfo1", "lfo2", "velocity",
+ * "key", "random", "macro1" .. "macro4". */
+int bk_synth_source_count(void);
+const char *bk_synth_source(int i);
+
 /* ── Names to indices, for running ────────────────────────────────── */
 
 /* The event target of strip `strip` of mixer item `mixer` (the strip

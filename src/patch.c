@@ -517,6 +517,9 @@ static bk_status p_init(const bk_unit_class *cls, void *u, float sr, void *mem, 
 static void p_reset(void *u) {
     patch_inst *p = (patch_inst *)u;
     const patch_def *d = p->d;
+    /* a fresh start: params that notes moved (an oscillator's frequency,
+     * which glide would start from) go back to their base values first */
+    push_base(p);
     for (int k = 0; k < d->num_nodes; k++)
         if (d->nodes[k].cls->reset) d->nodes[k].cls->reset(p->states[k]);
     memset(p->vals, 0, (size_t)d->num_vals * sizeof(float));

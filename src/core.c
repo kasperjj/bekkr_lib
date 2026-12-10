@@ -98,6 +98,7 @@ static const bk_unit_class *const k_units[] = {
     &bk_gusts_class,
     &bk_lfo_class,
     &bk_lorenz_class,
+    &bk_macro_class,
     &bk_mod_delay_class,
     &bk_mod_invert_class,
     &bk_noise_walk_class,

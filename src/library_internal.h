@@ -10,11 +10,11 @@
 
 #include "bekkr/library.h"
 
-typedef void (*free_fn)(const bk_unit_class *);
+typedef void (*bkl_free_fn)(const bk_unit_class *);
 
 typedef struct {
     const bk_unit_class *cls;
-    free_fn release;
+    bkl_free_fn release;
 } owned_t;
 
 typedef struct {
@@ -74,6 +74,13 @@ int  bkl_mixer_of(bk_library *lib, const bk_json *item, const char *path, const 
 /* The lane for obj's "target" and "param" in s, or -1 (error set). */
 int  bkl_lane(bk_library *lib, bk_sequence *s, const bk_json *obj, const char *mixer, const entry_t *mix,
               const char *path);
+
+/* Adds `cls` to what `e` frees (freeing it now if that fails). 0 on failure. */
+int  bkl_own(entry_t *e, const bk_unit_class *cls, bkl_free_fn f);
+
+/* library_synth.c */
+const bk_unit_class *bkl_build_synth(bk_library *lib, entry_t *e, const bk_json *item, const char *name,
+                                     const char *path);
 
 /* library_score.c */
 bk_sequence *bkl_compose(bk_library *lib, const char *name, uint32_t pass);

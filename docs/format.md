@@ -1,7 +1,7 @@
 # The library format
 
 A bekkr library is a JSON file that describes a sound world as data:
-synth patches, instruments, mixers, sound effects, sequences, scores
+synthesizers, patches, instruments, mixers, sound effects, sequences, scores
 (music composed afresh every time it comes round) and engine setups. A game loads one and builds what it needs. Tools edit the same
 document and save it back. `bekkr/library.h` is the API and
 `bekkr/json.h` the document model.
@@ -149,6 +149,121 @@ A modular voice or effect (bekkr/patch.h).
 `voice` is any unit that plays notes: a patch item, a preset voice, or
 a unit. `voices` defaults to 8. Its `params` are defaults for the poly's
 own params (all `poly_` ids) and for the voice's.
+
+## synth
+
+A playable instrument described the way a synth panel describes it.
+It builds into an ordinary instrument class (stereo out, takes notes),
+so it can go wherever a unit goes: a mixer strip, an sfx voice, a
+poly-free host. Underneath it is a patch inside a poly, followed by an
+effects patch, but the file only says what you'd see on the panel.
+
+```json
+"dream": { "kind": "synth", "name": "Dream Brass", "voices": 8,
+  "voice":   { "mode": "poly", "unison": 2, "detune": 12, "glide": 0.02 },
+  "osc_a":   { "type": "basic", "waveform": "saw", "level": 0.7 },
+  "osc_b":   { "type": "pulse", "width": 0.3, "level": 0.5, "octave": -1, "fine": 7 },
+  "sub":     { "level": 0.3 },
+  "noise":   { "level": 0.05, "color": "pink" },
+  "filter1": { "type": "hp", "cutoff": 120 },
+  "filter2": { "type": "lp24", "cutoff": 900, "resonance": 0.4, "env": 0.35, "keytrack": 0.5 },
+  "routing": "serial",
+  "amp":     { "attack": 0.01, "decay": 0.4, "sustain": 0.7, "release": 0.6, "velocity": 0.5 },
+  "env2":    { "attack": 0.005, "decay": 0.6, "sustain": 0.2 },
+  "lfo1":    { "shape": "triangle", "rate": 0.4 },
+  "matrix":  [{ "source": "lfo1", "target": "osc_b.width", "amount": 0.3 },
+              { "source": "macro1", "target": "filter2.cutoff", "amount": 0.4 },
+              { "source": "macro1", "target": "fx1.mix", "amount": 0.5 }],
+  "macros":  { "macro1": { "name": "Bright", "value": 0.2 } },
+  "fx":      [{ "type": "chorus", "mix": 0.4 }, { "type": "delay", "time": 0.375, "mix": 0.2 }]
+}
+```
+
+### Sections
+
+A section that is missing is off. The exceptions are `amp` and `env2`,
+which are always there. A section that is present can still be turned
+off with `"on": false`.
+
+Beyond the fields listed here, a section takes the params of its type's
+unit by id: `waveform`, `width`, `resonance`, `time`. These are listed
+in [units.md](units.md).
+
+- **`osc_a`, `osc_b`:** the oscillators. Each takes:
+  - `type`, one of:
+    - `basic` (osc: sine, triangle, saw, square);
+    - `supersaw` (saw_stack);
+    - `pulse` (pulse_osc);
+    - `fm` (fm_osc);
+    - `morph` (morph_osc);
+    - `pd` (phase_distortion);
+    - `additive`;
+    - `formant` (formant_osc).
+  - `level` (default 0.8);
+  - `octave`, `semi`, `fine` (cents).
+- **`sub`:** sub_osc params: `level`, `octave`, `shape`.
+- **`noise`:** noise params: `level`, `color`.
+- **`filter1`, `filter2`:** each takes:
+  - `type`, one of:
+    - `lp24` and `lp12` (ladder);
+    - `lp`, `hp`, `bp` and `notch` (state-variable);
+    - `comb`;
+    - `formant`;
+    - `off`.
+  - the filter's params: `cutoff`, `resonance`, `drive` (or the comb's
+    and formant filter's own);
+  - `keytrack`: 0..1, where 1 follows the keyboard octave for octave;
+  - `env`: −1..1, how far `env2` sweeps the filter.
+- **`routing`:** `serial` (the default: filter 1 into filter 2) or
+  `parallel`. With `parallel`, `filter2`'s `balance` crossfades the two
+  filters.
+- **`amp`:** the amplitude ADSR (env_adsr params, including `velocity`),
+  plus the output `level`.
+- **`env2`, `env3`:** ADSRs for modulation; `env2` also drives the
+  filters' `env`.
+- **`lfo1`, `lfo2`:** lfo params (`shape`, `rate`, `sync`, ...). They
+  retrigger with each note unless told not to.
+- **`voice`:** controls the voicing:
+  - `mode`: poly, mono or legato;
+  - `polyphony`: voices sounding, up to the item's `voices`, which
+    defaults to 8;
+  - `unison`, `detune`, `spread`;
+  - `glide`.
+- **`matrix`:** up to 8 slots of `{source, target, amount}`.
+  - Sources: `amp`, `env2`, `env3`, `lfo1`, `lfo2`, `velocity`, `key`,
+    `random` (per note) and `macro1`..`macro4`.
+  - A target is any knob below. Effects (`fxN.*`) can be targeted by
+    macros only, since effects come after the voices.
+  - The amount is −1..1, where 1 sweeps the target's whole range.
+- **`macros`:** `macro1`..`macro4`, each with a `name` and a starting
+  `value` (0..1).
+- **`fx`:** up to 6 effects in order, each with `type` (and optionally
+  `"on": false`):
+  - `distortion`, `saturate`, `fold`, `crush`;
+  - `chorus`, `flanger`, `phaser`;
+  - `delay`, `hall`, `plate`, `room`;
+  - `eq`, `compressor`, `width`.
+
+### Knobs
+
+Every knob is a param of the built instrument, named
+`"<section>.<param>"`. A game can set them, automate them from a
+sequence lane (exposed on its mixer strip: `"lead.source.filter2.cutoff"`),
+or drive them from a macro. Some examples:
+
+- `osc_a.level`, `osc_a.pitch` (semitones, which is `semi` and `fine`
+  together), `osc_b.width`;
+- `filter2.cutoff`, `filter2.keytrack`, `filter2.env`;
+- `amp.attack`, `lfo1.rate`;
+- `mod3.amount`;
+- `macro1`;
+- `voice.unison`, `voice.glide`;
+- `fx2.mix`.
+
+Changing a knob is instant. Changing a choice (a type, the routing, an
+octave, a matrix source or target) means building the item again.
+`bk_synth_type_*` and `bk_synth_source` in bekkr/library.h list the
+choices for tools.
 
 ## mixer
 

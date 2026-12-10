@@ -446,6 +446,150 @@ static void test_scores(void) {
     CHECK(ok, "score errors say where and what");
 }
 
+/* ── Synths ───────────────────────────────────────────────────────── */
+
+static const char *k_synth_doc =
+    "{ \"bekkr\": 1, \"items\": { \"dream\": { \"kind\": \"synth\", \"voices\": 4,\n"
+    "  \"voice\": { \"unison\": 2, \"detune\": 12, \"glide\": 0.02 },\n"
+    "  \"osc_a\": { \"type\": \"basic\", \"waveform\": \"saw\", \"level\": 0.7 },\n"
+    "  \"osc_b\": { \"type\": \"pulse\", \"width\": 0.3, \"level\": 0.5, \"octave\": -1, \"fine\": 7 },\n"
+    "  \"sub\": { \"level\": 0.3 },\n"
+    "  \"filter1\": { \"type\": \"hp\", \"cutoff\": 120 },\n"
+    "  \"filter2\": { \"type\": \"lp24\", \"cutoff\": 900, \"resonance\": 0.4, \"env\": 0.35, \"keytrack\": 0.5 },\n"
+    "  \"amp\": { \"attack\": 0.01, \"release\": 0.3, \"velocity\": 0.5 },\n"
+    "  \"env2\": { \"decay\": 0.6, \"sustain\": 0.2 },\n"
+    "  \"lfo1\": { \"shape\": \"triangle\", \"rate\": 0.4 },\n"
+    "  \"matrix\": [ { \"source\": \"lfo1\", \"target\": \"osc_b.width\", \"amount\": 0.3 },\n"
+    "              { \"source\": \"macro1\", \"target\": \"filter2.cutoff\", \"amount\": 0.4 },\n"
+    "              { \"source\": \"macro1\", \"target\": \"fx1.mix\", \"amount\": 0.5 } ],\n"
+    "  \"macros\": { \"macro1\": { \"name\": \"Bright\", \"value\": 0.2 } },\n"
+    "  \"fx\": [ { \"type\": \"chorus\", \"mix\": 0.4 }, { \"type\": \"delay\", \"time\": 0.375, \"mix\": 0.2 } ]\n"
+    "} } }";
+
+/* Plays a chord for `frames` (held), returns the left channel's RMS. */
+static float play_rms(const bk_unit_class *c, void *u, int frames) {
+    static float L[512], R[512];
+    float *o[2] = { L, R };
+    bk_event ev[3];
+    memset(ev, 0, sizeof(ev));
+    const float keys[3] = { 48, 55, 63 };
+    for (int i = 0; i < 3; i++) {
+        ev[i].type = BK_EVENT_NOTE_ON;
+        ev[i].value = bk_note_to_hz(keys[i]);
+        ev[i].velocity = 0.9f;
+    }
+    double ss = 0.0;
+    int n = 0, finite = 1;
+    for (int at = 0; at < frames; at += 512) {
+        bk_unit_process_events(c, u, NULL, o, 512, ev, at == 0 ? 3 : 0, NULL);
+        for (int i = 0; i < 512; i++) { ss += (double)L[i] * L[i]; finite &= isfinite(L[i]) && isfinite(R[i]); }
+        n += 512;
+    }
+    return finite ? (float)sqrt(ss / n) : -1.0f;
+}
+
+/* A one-synth library with `body` as its sections. */
+static bk_library *synth_lib(const char *body) {
+    char doc[2048];
+    snprintf(doc, sizeof(doc), "{ \"bekkr\": 1, \"items\": { \"s\": { \"kind\": \"synth\", %s } } }", body);
+    return bk_library_load(doc, strlen(doc), NULL, NULL);
+}
+
+static void test_synths(void) {
+    bk_library *lib = bk_library_load(k_synth_doc, strlen(k_synth_doc), NULL, NULL);
+    const bk_unit_class *c = lib ? bk_library_class(lib, "dream") : NULL;
+    CHECK(c != NULL, "a synth builds: %s", lib ? bk_library_error(lib) : "");
+    if (!c) { bk_library_free(lib); return; }
+    CHECK(!*bk_library_warnings(lib), "no warnings: %s", bk_library_warnings(lib));
+    const char *knobs[] = { "osc_a.waveform", "osc_a.pitch", "osc_b.width", "osc_b.level", "sub.level", "filter1.cutoff",
+                            "filter2.resonance", "filter2.env", "filter2.keytrack", "amp.attack", "env2.decay", "lfo1.rate",
+                            "mod1.amount", "mod3.amount", "macro1", "voice.unison", "voice.glide", "fx1.mix", "fx2.time" };
+    int all = 1;
+    for (size_t i = 0; i < sizeof(knobs) / sizeof(knobs[0]); i++)
+        if (bk_param_find(c, knobs[i]) < 0) { printf("  missing %s\n", knobs[i]); all = 0; }
+    CHECK(all && c->num_outputs == 2, "knobs named by section");
+    CHECK(strcmp(c->params[bk_param_find(c, "macro1")].name, "Bright") == 0 &&
+          c->params[bk_param_find(c, "macro1")].def == 0.2f, "macro names and values");
+    bk_test_unit_class(c);
+
+    /* knobs play at once */
+    void *u = bk_unit_new(c, 48000.0f);
+    float r0 = play_rms(c, u, 24576);
+    c->reset(u);
+    c->set_param(u, bk_param_find(c, "filter2.cutoff"), 4000.0f);
+    float r1 = play_rms(c, u, 24576);
+    c->reset(u);
+    c->set_param(u, bk_param_find(c, "amp.level"), 0.0f);
+    float r2 = play_rms(c, u, 24576);
+    CHECK(r0 > 0.005f && r1 > r0 * 1.2f && r2 < r0 * 0.01f, "knobs: cutoff opens (%g -> %g), level closes (%g)", r0, r1, r2);
+    c->reset(u);
+    c->set_param(u, bk_param_find(c, "amp.level"), 0.7f);
+    c->set_param(u, bk_param_find(c, "macro1"), 1.0f);
+    float r3 = play_rms(c, u, 24576);
+    CHECK(r3 > r0 * 1.1f, "a macro opens the filter (%g -> %g)", r0, r3);
+    bk_unit_free(u);
+    bk_library_free(lib);
+
+    /* every type of every slot builds and sounds */
+    int ok = 1;
+    char body[512];
+    for (int t = 0; t < bk_synth_type_count(BK_SYNTH_OSC); t++) {
+        snprintf(body, sizeof(body), "\"osc_a\": { \"type\": \"%s\" }", bk_synth_type_id(BK_SYNTH_OSC, t));
+        bk_library *l = synth_lib(body);
+        const bk_unit_class *sc = l ? bk_library_class(l, "s") : NULL;
+        void *su = sc ? bk_unit_new(sc, 48000.0f) : NULL;
+        float r = su ? play_rms(sc, su, 8192) : -1.0f;
+        if (!(r > 0.001f)) { printf("  osc %s: %g %s\n", bk_synth_type_id(BK_SYNTH_OSC, t), r, l ? bk_library_error(l) : ""); ok = 0; }
+        bk_unit_free(su);
+        bk_library_free(l);
+    }
+    for (int t = 0; t < bk_synth_type_count(BK_SYNTH_FILTER); t++)
+        for (int par = 0; par < 2; par++) {
+            snprintf(body, sizeof(body), "\"osc_a\": {}, \"noise\": {}, \"routing\": \"%s\", \"filter1\": { \"type\": \"%s\" }, "
+                     "\"filter2\": { \"type\": \"lp\" }", par ? "parallel" : "serial", bk_synth_type_id(BK_SYNTH_FILTER, t));
+            bk_library *l = synth_lib(body);
+            const bk_unit_class *sc = l ? bk_library_class(l, "s") : NULL;
+            void *su = sc ? bk_unit_new(sc, 48000.0f) : NULL;
+            float r = su ? play_rms(sc, su, 8192) : -1.0f;
+            if (!(r > 0.0005f)) { printf("  filter %s: %g %s\n", bk_synth_type_id(BK_SYNTH_FILTER, t), r, l ? bk_library_error(l) : ""); ok = 0; }
+            bk_unit_free(su);
+            bk_library_free(l);
+        }
+    for (int t = 0; t < bk_synth_type_count(BK_SYNTH_FX); t++) {
+        snprintf(body, sizeof(body), "\"osc_a\": {}, \"fx\": [{ \"type\": \"%s\" }]", bk_synth_type_id(BK_SYNTH_FX, t));
+        bk_library *l = synth_lib(body);
+        const bk_unit_class *sc = l ? bk_library_class(l, "s") : NULL;
+        void *su = sc ? bk_unit_new(sc, 48000.0f) : NULL;
+        float r = su ? play_rms(sc, su, 8192) : -1.0f;
+        if (!(r > 0.0005f)) { printf("  fx %s: %g %s\n", bk_synth_type_id(BK_SYNTH_FX, t), r, l ? bk_library_error(l) : ""); ok = 0; }
+        bk_unit_free(su);
+        bk_library_free(l);
+    }
+    CHECK(ok, "every oscillator, filter (serial and parallel) and effect type");
+
+    struct { const char *body, *expect; } cases[] = {
+        { "\"osc_a\": { \"type\": \"wavetable\" }",
+          "items.s.osc_a: type 'wavetable': basic, supersaw, pulse, fm, morph, pd, additive or formant" },
+        { "\"osc_a\": {}, \"matrix\": [{ \"source\": \"lfo2\", \"target\": \"osc_a.level\", \"amount\": 1 }]",
+          "items.s.matrix.0: source 'lfo2' isn't in this synth (add its section)" },
+        { "\"osc_a\": {}, \"matrix\": [{ \"source\": \"velocity\", \"target\": \"filter1.cutoff\", \"amount\": 1 }]",
+          "items.s.matrix.0: no knob 'filter1.cutoff' to modulate" },
+        { "\"osc_a\": {}, \"fx\": [{ \"type\": \"delay\" }], \"matrix\": [{ \"source\": \"lfo1\", \"target\": \"fx1.mix\" }]",
+          "items.s.matrix.0: effects are moved by macros only (source 'lfo1')" },
+        { "\"osc_a\": { \"cutoff\": 3 }", "(built) items.s.osc_a: unknown key 'cutoff' (ignored)\n" },
+    };
+    ok = 1;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char buf[600];
+        bk_library *l = synth_lib(cases[i].body);
+        if (l && bk_library_class(l, "s")) snprintf(buf, sizeof(buf), "(built) %s", bk_library_warnings(l));
+        else snprintf(buf, sizeof(buf), "%s", l ? bk_library_error(l) : "(didn't load)");
+        if (strcmp(buf, cases[i].expect) != 0) { printf("  case %d: %s\n", (int)i, buf); ok = 0; }
+        bk_library_free(l);
+    }
+    CHECK(ok, "synth errors say where and what");
+}
+
 /* examples/world.json stays valid and clean (run from the repo or build/). */
 static void test_example_file(void) {
     const char *paths[2] = { "examples/world.json", "../examples/world.json" };
@@ -467,6 +611,7 @@ static void test_example_file(void) {
 void test_library(void) {
     test_example_file();
     test_scores();
+    test_synths();
     test_builds_like_c();
     test_save_and_edit();
     test_errors();

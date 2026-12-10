@@ -160,7 +160,7 @@ entry_t *bkl_cached(bk_library *lib, const char *name) {
     return NULL;
 }
 
-static int own(entry_t *e, const bk_unit_class *cls, free_fn f) {
+int bkl_own(entry_t *e, const bk_unit_class *cls, bkl_free_fn f) {
     if (!cls) return 1;
     if (e->nowned == e->capowned) {
         int cap = e->capowned ? e->capowned * 2 : 4;
@@ -262,7 +262,7 @@ static const bk_unit_class *with_defaults(bk_library *lib, entry_t *e, const bk_
     w->cls.params = w->params;
     w->cls.init = w_init;
     if (inner->memory_size) w->cls.memory_size = w_memory;
-    if (!own(e, &w->cls, w_free)) return bkl_fail(lib, path, "out of memory"), NULL;
+    if (!bkl_own(e, &w->cls, w_free)) return bkl_fail(lib, path, "out of memory"), NULL;
     return &w->cls;
 }
 
@@ -307,7 +307,7 @@ static void free_sfx(const bk_unit_class *c) { bk_sfx_class_free(c); }
 /* A preset class by name, owned by `e`. */
 static const bk_unit_class *preset(bk_library *lib, entry_t *e, const char *p, const char *path) {
     const bk_unit_class *c = NULL;
-    free_fn f = free_chord;
+    bkl_free_fn f = free_chord;
     if (strcmp(p, "pad") == 0) c = bk_pad_build();
     else if (strcmp(p, "bell") == 0) c = bk_bell_build();
     else if (strcmp(p, "noise_chord") == 0) c = bk_noise_chord_build();
@@ -319,7 +319,7 @@ static const bk_unit_class *preset(bk_library *lib, entry_t *e, const char *p, c
             if (strcmp(p + 4, bk_sfx_recipe_name((bk_sfx_recipe)r)) == 0) { c = bk_sfx_recipe_build((bk_sfx_recipe)r); f = free_recipe; }
     }
     if (!c) return bkl_fail(lib, path, "no preset '%s'", p), NULL;
-    if (!own(e, c, f)) return bkl_fail(lib, path, "out of memory"), NULL;
+    if (!bkl_own(e, c, f)) return bkl_fail(lib, path, "out of memory"), NULL;
     return c;
 }
 
@@ -342,7 +342,7 @@ static const bk_unit_class *build_sampler(bk_library *lib, entry_t *e, const bk_
     const char *display = bk_json_string(bk_json_get(item, "name"), name);
     const bk_unit_class *c = bk_sampler_build(smp, name, display);
     if (!c) return bkl_fail(lib, path, "sample '%s' can't be played", sname), NULL;
-    if (!own(e, c, free_sampler)) return bkl_fail(lib, path, "out of memory"), NULL;
+    if (!bkl_own(e, c, free_sampler)) return bkl_fail(lib, path, "out of memory"), NULL;
     const bk_json *params = bk_json_get(item, "params");
     if (!params) return c;
     bk_json *shim = bk_json_object();
@@ -366,7 +366,7 @@ static const bk_unit_class *build_poly(bk_library *lib, entry_t *e, const bk_jso
     const char *display = bk_json_string(bk_json_get(item, "name"), name);
     const bk_unit_class *c = bk_poly_build(voice, (int)n, name, display);
     if (!c) return bkl_fail(lib, path, "'%s' can't be played polyphonically (it needs notes)", voice->id), NULL;
-    if (!own(e, c, free_poly)) return bkl_fail(lib, path, "out of memory"), NULL;
+    if (!bkl_own(e, c, free_poly)) return bkl_fail(lib, path, "out of memory"), NULL;
     const bk_json *params = bk_json_get(item, "params");
     if (!params) return c;
     bk_json *shim = bk_json_object();
@@ -619,7 +619,7 @@ static const bk_unit_class *build_patch(bk_library *lib, entry_t *e, const bk_js
         bk_patch_builder_free(b);
         return NULL;
     }
-    if (!own(e, c, free_patch)) return bkl_fail(lib, path, "out of memory"), NULL;
+    if (!bkl_own(e, c, free_patch)) return bkl_fail(lib, path, "out of memory"), NULL;
     return c;
 }
 
@@ -812,7 +812,7 @@ static const bk_unit_class *build_mixer(bk_library *lib, entry_t *e, const bk_js
         bk_mixer_builder_free(b);
         return NULL;
     }
-    if (!own(e, c, free_mixer)) return bkl_fail(lib, path, "out of memory"), NULL;
+    if (!bkl_own(e, c, free_mixer)) return bkl_fail(lib, path, "out of memory"), NULL;
     return c;
 }
 
@@ -845,7 +845,7 @@ static const bk_unit_class *build_sfx(bk_library *lib, entry_t *e, const bk_json
             while (r < BK_SFX_NUM_RECIPES && strcmp(recipe, bk_sfx_recipe_name((bk_sfx_recipe)r)) != 0) r++;
             if (r == BK_SFX_NUM_RECIPES) { bkl_fail(lib, p2, "no recipe '%s'", recipe); bk_sfx_builder_free(b); return NULL; }
             const bk_unit_class *v = bk_sfx_recipe_build((bk_sfx_recipe)r);
-            if (!v || !own(e, v, free_recipe)) { bkl_fail(lib, p2, "out of memory"); bk_sfx_builder_free(b); return NULL; }
+            if (!v || !bkl_own(e, v, free_recipe)) { bkl_fail(lib, p2, "out of memory"); bk_sfx_builder_free(b); return NULL; }
             def = bk_sfx_recipe_def((bk_sfx_recipe)r, v);
         }
         if (bk_json_get(d, "voice")) {
@@ -882,7 +882,7 @@ static const bk_unit_class *build_sfx(bk_library *lib, entry_t *e, const bk_json
         bk_sfx_builder_free(b);
         return NULL;
     }
-    if (!own(e, c, free_sfx)) return bkl_fail(lib, path, "out of memory"), NULL;
+    if (!bkl_own(e, c, free_sfx)) return bkl_fail(lib, path, "out of memory"), NULL;
     return c;
 }
 
@@ -911,6 +911,7 @@ const bk_unit_class *bkl_item_class(bk_library *lib, const char *name) {
     else if (strcmp(kind, "poly") == 0) f = build_poly;
     else if (strcmp(kind, "mixer") == 0) f = build_mixer;
     else if (strcmp(kind, "sfx") == 0) f = build_sfx;
+    else if (strcmp(kind, "synth") == 0) f = bkl_build_synth;
     else if (strcmp(kind, "sequence") == 0 || strcmp(kind, "engine") == 0 || strcmp(kind, "score") == 0)
         return bkl_fail(lib, path, "a %s isn't a unit", kind), NULL;
     else

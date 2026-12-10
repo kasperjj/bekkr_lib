@@ -407,6 +407,17 @@ Errors point into the document (`items.acid.wires.2: node 'osc' (osc)
 has no output 'outt'`). A resolver callback supplies samples and the
 host's own units.
 
+A synth item describes an instrument the way a synth panel does:
+- two oscillators of eight kinds, a sub and noise;
+- two multi-mode filters, in series or parallel;
+- amp and modulation envelopes, and two LFOs;
+- an 8-slot modulation matrix and four macros;
+- unison voicing and an effects chain.
+
+It builds into an ordinary instrument whose params are its knobs
+(`filter2.cutoff`, `macro1`), so turning one is instant and a game can
+automate it.
+
 A score item describes how to compose rather than what to play:
 - a progression from a Markov chain;
 - a bass on the chords' roots;
