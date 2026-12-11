@@ -3,6 +3,7 @@ project(bekkr VERSION 0.1.0 LANGUAGES C)
 
 option(BEKKR_BUILD_TESTS    "Build the test suite"        ${PROJECT_IS_TOP_LEVEL})
 option(BEKKR_BUILD_EXAMPLES "Build the examples and tools" ${PROJECT_IS_TOP_LEVEL})
+option(BEKKR_BUILD_TOOLS    "Build the GUI tools (fetches raylib)" OFF)
 
 file(GLOB BEKKR_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 
@@ -51,4 +52,25 @@ if(BEKKR_BUILD_EXAMPLES)
     target_link_libraries(song PRIVATE bekkr)
     add_executable(library examples/library.c)
     target_link_libraries(library PRIVATE bekkr)
+endif()
+
+if(BEKKR_BUILD_TOOLS)
+    include(FetchContent)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(BUILD_GAMES OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(raylib
+        GIT_REPOSITORY https://github.com/raysan5/raylib.git
+        GIT_TAG 5.5
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(raylib)
+    file(GLOB BEKKR_TOOL_COMMON CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/common/*.c)
+    file(GLOB BEKKR_PATCH_DESIGNER CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/patch_designer/*.c)
+    add_executable(patch_designer ${BEKKR_PATCH_DESIGNER} ${BEKKR_TOOL_COMMON})
+    target_include_directories(patch_designer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools/common)
+    target_link_libraries(patch_designer PRIVATE bekkr raylib)
+    set_target_properties(patch_designer PROPERTIES C_STANDARD 99)
+    target_compile_definitions(patch_designer PRIVATE PD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    if(APPLE)
+        target_link_libraries(patch_designer PRIVATE "-framework IOKit" "-framework Cocoa" "-framework OpenGL")
+    endif()
 endif()

@@ -407,12 +407,14 @@ static int add_filter(vctx *v, int idx, const int *in, int nin) {
     snprintf(name, sizeof(name), "%s Key Track", secname);
     int kt = amount_node(v, nm, id, name, BK_PATCH_IO, v->in_pitch, (float)numf(v, f, "keytrack", 0.0, path));
     bk_patch_modulate(v->b, kt, 0, node, tp, (float)(1.0 / span));
+    note_target(sec, "keytrack", kt, BK_COMBINE_GAIN_A);
     /* the filter envelope (env2): amount 1 sweeps the whole range */
     snprintf(nm, sizeof(nm), "%s_env", sec);
     snprintf(id, sizeof(id), "%s.env", sec);
     snprintf(name, sizeof(name), "%s Env Amount", secname);
     int ea = amount_node(v, nm, id, name, v->env[0], 0, (float)numf(v, f, "env", 0.0, path));
     bk_patch_modulate(v->b, ea, 0, node, tp, 1.0f);
+    note_target(sec, "env", ea, BK_COMBINE_GAIN_A);
     return node;
 }
 

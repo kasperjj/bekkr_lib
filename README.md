@@ -543,3 +543,17 @@ in `docs/units.md` and its header.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Patch designer
+
+`tools/patch_designer` edits the synth items of a library file with a
+synth-style panel: oscillators, filters, envelopes, LFOs, a modulation
+matrix (drag a source onto a knob), macros and effects, played from the
+computer keyboard, the piano strip or a sample loop. It uses raylib,
+which CMake fetches when tools are on:
+
+    cmake -S . -B build-tools -DBEKKR_BUILD_TOOLS=ON
+    cmake --build build-tools --target patch_designer
+    ./build-tools/patch_designer my_sounds.json
+
+Without a file it opens `tools/patch_designer/presets.json`.

@@ -1,0 +1,78 @@
+{
+  "bekkr": 1,
+  "items": {
+    "init": { "kind": "synth",
+      "osc_a": { "type": "basic", "waveform": "saw" },
+      "filter1": { "type": "hp", "cutoff": 20 },
+      "filter2": { "type": "lp24", "cutoff": 8000 },
+      "amp": { "attack": 0.005, "decay": 0.3, "sustain": 0.8, "release": 0.25 }
+    },
+
+    "dream_brass": { "kind": "synth", "name": "Dream Brass", "voices": 8,
+      "voice": { "unison": 2, "detune": 14, "spread": 0.6, "glide": 0.01 },
+      "osc_a": { "type": "basic", "waveform": "saw", "level": 0.7 },
+      "osc_b": { "type": "pulse", "width": 0.35, "level": 0.45, "fine": 7 },
+      "sub": { "level": 0.25 },
+      "filter1": { "type": "hp", "cutoff": 110 },
+      "filter2": { "type": "lp24", "cutoff": 700, "resonance": 0.25, "env": 0.3, "keytrack": 0.5 },
+      "amp": { "attack": 0.06, "decay": 0.5, "sustain": 0.75, "release": 0.7, "velocity": 0.4 },
+      "env2": { "attack": 0.12, "decay": 0.8, "sustain": 0.25, "release": 0.6 },
+      "lfo1": { "shape": "Triangle", "rate": 5.2 },
+      "matrix": [ { "source": "lfo1", "target": "osc_a.pitch", "amount": 0.004 },
+                  { "source": "macro1", "target": "filter2.cutoff", "amount": 0.35 },
+                  { "source": "macro2", "target": "fx2.mix", "amount": 0.4 } ],
+      "macros": { "macro1": { "name": "Brightness", "value": 0.2 }, "macro2": { "name": "Space", "value": 0.3 } },
+      "fx": [ { "type": "chorus", "mix": 0.35 }, { "type": "hall", "mix": 0.2, "decay": 0.6 } ]
+    },
+
+    "acid_bass": { "kind": "synth", "name": "Acid Bass", "voices": 1,
+      "voice": { "mode": "legato", "glide": 0.04 },
+      "osc_a": { "type": "basic", "waveform": "saw", "level": 0.9 },
+      "filter2": { "type": "lp24", "cutoff": 260, "resonance": 0.72, "env": 0.45, "drive": 0.4 },
+      "amp": { "attack": 0.002, "decay": 0.2, "sustain": 0.9, "release": 0.08 },
+      "env2": { "attack": 0.001, "decay": 0.22, "sustain": 0.0, "release": 0.1 },
+      "matrix": [ { "source": "velocity", "target": "filter2.env", "amount": 0.3 },
+                  { "source": "macro1", "target": "filter2.resonance", "amount": 0.25 } ],
+      "macros": { "macro1": { "name": "Squelch", "value": 0.3 } },
+      "fx": [ { "type": "distortion", "drive": 0.35, "mix": 0.5 }, { "type": "delay", "time": 0.375, "feedback": 0.35, "mix": 0.18 } ]
+    },
+
+    "glass_pad": { "kind": "synth", "name": "Glass Pad", "voices": 10,
+      "voice": { "unison": 3, "detune": 18, "spread": 0.9 },
+      "osc_a": { "type": "morph", "shape": 0.35, "level": 0.6 },
+      "osc_b": { "type": "additive", "octave": 1, "tilt": -6, "level": 0.35 },
+      "noise": { "level": 0.04, "color": 0.7 },
+      "filter1": { "type": "bp", "cutoff": 1800, "resonance": 0.3 },
+      "filter2": { "type": "lp12", "cutoff": 3200, "resonance": 0.1, "keytrack": 0.3 },
+      "routing": "parallel",
+      "amp": { "attack": 1.2, "decay": 1.5, "sustain": 0.8, "release": 2.5 },
+      "lfo1": { "shape": "Sine", "rate": 0.15 },
+      "lfo2": { "shape": "Triangle", "rate": 0.4 },
+      "matrix": [ { "source": "lfo1", "target": "osc_a.shape", "amount": 0.3 },
+                  { "source": "lfo2", "target": "filter1.cutoff", "amount": 0.15 },
+                  { "source": "random", "target": "osc_b.tilt", "amount": 0.2 } ],
+      "macros": { "macro1": { "name": "Motion", "value": 0.5 } },
+      "fx": [ { "type": "phaser", "mix": 0.3 }, { "type": "plate", "mix": 0.3, "decay": 0.7 }, { "type": "width", "width": 0.8 } ]
+    },
+
+    "pluck": { "kind": "synth", "name": "Bright Pluck", "voices": 8,
+      "osc_a": { "type": "supersaw", "detune": 0.25, "mix": 0.6, "level": 0.7 },
+      "osc_b": { "type": "basic", "waveform": "square", "octave": 1, "level": 0.25 },
+      "filter2": { "type": "lp24", "cutoff": 400, "resonance": 0.3, "env": 0.5, "keytrack": 0.6 },
+      "amp": { "attack": 0.001, "decay": 0.35, "sustain": 0.0, "release": 0.3 },
+      "env2": { "attack": 0.001, "decay": 0.18, "sustain": 0.0, "release": 0.2 },
+      "matrix": [ { "source": "velocity", "target": "filter2.cutoff", "amount": 0.2 } ],
+      "fx": [ { "type": "delay", "time": 0.25, "feedback": 0.4, "mix": 0.25 }, { "type": "room", "mix": 0.2 } ]
+    },
+
+    "fm_keys": { "kind": "synth", "name": "FM Keys", "voices": 8,
+      "osc_a": { "type": "fm", "ratio": 2, "index": 1.5, "level": 0.7 },
+      "osc_b": { "type": "fm", "ratio": 14, "index": 0.4, "level": 0.15, "fine": 4 },
+      "amp": { "attack": 0.002, "decay": 1.4, "sustain": 0.25, "release": 0.6, "velocity": 0.7 },
+      "env2": { "attack": 0.001, "decay": 0.5, "sustain": 0.1 },
+      "matrix": [ { "source": "env2", "target": "osc_a.index", "amount": 0.35 },
+                  { "source": "env2", "target": "osc_b.level", "amount": 0.4 } ],
+      "fx": [ { "type": "chorus", "mix": 0.25 }, { "type": "room", "mix": 0.18 } ]
+    }
+  }
+}
