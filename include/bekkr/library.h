@@ -170,7 +170,7 @@ uint32_t bk_library_score_pass(const bk_library *lib, const bk_engine *e, int pl
 typedef enum bk_synth_slot { BK_SYNTH_OSC = 0, BK_SYNTH_FILTER, BK_SYNTH_FX } bk_synth_slot;
 
 int bk_synth_type_count(bk_synth_slot slot);
-/* Type i's id (as in the file, e.g. "supersaw", "lp24", "delay"),
+/* Type i's id (as in the file, e.g. "stacked_saw", "lp24", "delay"),
  * display name and unit; NULL out of range. */
 const char *bk_synth_type_id(bk_synth_slot slot, int i);
 const char *bk_synth_type_name(bk_synth_slot slot, int i);

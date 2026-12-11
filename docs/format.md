@@ -192,7 +192,7 @@ in [units.md](units.md).
 - **`osc_a`, `osc_b`:** the oscillators. Each takes:
   - `type`, one of:
     - `basic` (osc: sine, triangle, saw, square);
-    - `supersaw` (saw_stack);
+    - `stacked_saw` (saw_stack: seven detuned saws);
     - `pulse` (pulse_osc);
     - `fm` (fm_osc);
     - `morph` (morph_osc);

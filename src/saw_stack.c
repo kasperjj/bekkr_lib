@@ -3,21 +3,23 @@
  *
  * Copyright (c) 2026 Kasper Jeppe Jeppesen. MIT License, see LICENSE.
  *
- * Param mapping from the original 0..100 knobs: detune d → d · 0.75
- * cents at the outer voices (d · 0.25 cents per step); mix m → m / 100.
- * The original's 0..9 slew steps map to glide time constants
- * 0.01 · 50^((step − 1) / 8) s.
+ * The side voices sit at uneven offsets, so their beats never line up
+ * into one periodic wobble, and start close to the centre voice's
+ * phase: evenly spread start phases (k / 7) would cancel the
+ * fundamental and the low harmonics, so every note would begin thin.
  */
 #include <string.h>
 
 #include "voice_common.h"
 #include "bekkr/saw_stack.h"
 
-static const int    k_offsets[BK_SAW_STACK_VOICES] = { -3, -2, -1, 0, 1, 2, 3 };
+/* Detune of each voice as a fraction of `detune` (the outermost pair). */
+static const double k_offsets[BK_SAW_STACK_VOICES] = { -1.0, -0.64, -0.21, 0.0, 0.19, 0.61, 0.97 };
 static const double k_levels[BK_SAW_STACK_VOICES]  = { 0.5, 0.6, 0.8, 1.0, 0.8, 0.6, 0.5 };
-/* Evenly spaced start phases so the stack is decorrelated at once. */
+/* Start phases near the centre's: harmonics 1 .. 8 of the stack keep at
+ * least 60 % of their coherent level at the attack. */
 static const double k_init_phase[BK_SAW_STACK_VOICES] = {
-    0.0, 0.1428, 0.2857, 0.4286, 0.5714, 0.7143, 0.8571,
+    0.972, 0.088, 0.990, 0.0, 0.984, 0.010, 0.820,
 };
 
 static const bk_param_info k_params[BK_SAW_STACK_NUM_PARAMS] = {
@@ -45,12 +47,12 @@ static void update_derived(bk_saw_stack *s, int param) {
     const int all = param < 0;
     if (all || param == BK_SAW_STACK_GLIDE)
         s->glide_coef = voice_glide_coef(s->params[BK_SAW_STACK_GLIDE], s->sample_rate);
-    double step = (double)s->params[BK_SAW_STACK_DETUNE] / 3.0;
+    double cents = (double)s->params[BK_SAW_STACK_DETUNE];
     double mix = s->params[BK_SAW_STACK_MIX];
     for (int v = 0; v < BK_SAW_STACK_VOICES; v++) {
         if (all || param == BK_SAW_STACK_DETUNE)
-            s->voice_mult[v] = pow(2.0, (double)k_offsets[v] * step / 1200.0);
-        s->voice_level[v] = (k_offsets[v] == 0) ? 1.0 : k_levels[v] * mix;
+            s->voice_mult[v] = pow(2.0, k_offsets[v] * cents / 1200.0);
+        s->voice_level[v] = (v == BK_SAW_STACK_VOICES / 2) ? 1.0 : k_levels[v] * mix;
     }
     if (all || param == BK_SAW_STACK_BEND)
         s->bend_mult = voice_semitones(s->params[BK_SAW_STACK_BEND]);
@@ -94,9 +96,6 @@ float bk_saw_stack_tick(bk_saw_stack *s) {
 
     double sum = 0.0;
     for (int v = 0; v < BK_SAW_STACK_VOICES; v++) {
-        /* Original quirk, kept for parity: a phase sitting at exactly 0
-         * is re-seeded to its start offset. */
-        if (s->phase[v] == 0.0) s->phase[v] = k_init_phase[v];
         double dt = s->freq * s->voice_mult[v] * s->bend_mult / s->sample_rate;
         if (dt > 0.5) dt = 0.5;
         double phase = s->phase[v];

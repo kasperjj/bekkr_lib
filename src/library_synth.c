@@ -44,7 +44,7 @@ typedef struct {
 
 static const kind_t k_oscs[] = {
     { "basic", "Basic", &bk_osc_class, "frequency glide bend detune", NULL, 0, NULL },
-    { "supersaw", "Supersaw", &bk_saw_stack_class, "frequency glide bend", NULL, 0, NULL },
+    { "stacked_saw", "Stacked Saw", &bk_saw_stack_class, "frequency glide bend", NULL, 0, NULL },
     { "pulse", "Pulse", &bk_pulse_osc_class, "frequency glide bend detune", NULL, 0, NULL },
     { "fm", "FM", &bk_fm_osc_class, "frequency glide", NULL, 0, NULL },
     { "morph", "Morph", &bk_morph_osc_class, "frequency glide bend detune", NULL, 0, NULL },
@@ -294,7 +294,7 @@ static int add_osc(vctx *v, const char *sec, const char *secname, int mixbus_out
     if (!section_on(v, o, path) || v->failed) return 1;
     const char *type = bk_json_string(bk_json_get(o, "type"), "basic");
     int ki = bk_synth_type_find(BK_SYNTH_OSC, type);
-    if (ki < 0) return vfail(v, path, "type '%s': basic, supersaw, pulse, fm, morph, pd, additive or formant", type);
+    if (ki < 0) return vfail(v, path, "type '%s': basic, stacked_saw, pulse, fm, morph, pd, additive or formant", type);
     const kind_t *k = &k_oscs[ki];
     int node = bk_patch_add(v->b, k->unit, sec);
     double oct = numf(v, o, "octave", 0.0, path), semi = numf(v, o, "semi", 0.0, path), fine = numf(v, o, "fine", 0.0, path);

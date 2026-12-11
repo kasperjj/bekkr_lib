@@ -56,7 +56,7 @@
     },
 
     "pluck": { "kind": "synth", "name": "Bright Pluck", "voices": 8,
-      "osc_a": { "type": "supersaw", "detune": 0.25, "mix": 0.6, "level": 0.7 },
+      "osc_a": { "type": "stacked_saw", "detune": 22, "mix": 0.6, "level": 0.7 },
       "osc_b": { "type": "basic", "waveform": "square", "octave": 1, "level": 0.25 },
       "filter2": { "type": "lp24", "cutoff": 400, "resonance": 0.3, "env": 0.5, "keytrack": 0.6 },
       "amp": { "attack": 0.001, "decay": 0.35, "sustain": 0.0, "release": 0.3 },

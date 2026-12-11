@@ -569,7 +569,7 @@ static void test_synths(void) {
 
     struct { const char *body, *expect; } cases[] = {
         { "\"osc_a\": { \"type\": \"wavetable\" }",
-          "items.s.osc_a: type 'wavetable': basic, supersaw, pulse, fm, morph, pd, additive or formant" },
+          "items.s.osc_a: type 'wavetable': basic, stacked_saw, pulse, fm, morph, pd, additive or formant" },
         { "\"osc_a\": {}, \"matrix\": [{ \"source\": \"lfo2\", \"target\": \"osc_a.level\", \"amount\": 1 }]",
           "items.s.matrix.0: source 'lfo2' isn't in this synth (add its section)" },
         { "\"osc_a\": {}, \"matrix\": [{ \"source\": \"velocity\", \"target\": \"filter1.cutoff\", \"amount\": 1 }]",
